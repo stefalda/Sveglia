@@ -52,6 +52,18 @@ static void report(const char *name, esp_err_t err)
     else ESP_LOGW(TAG, "%s unavailable: %s", name, esp_err_to_name(err));
 }
 
+esp_err_t rv_board_apply_touch_flags(void)
+{
+    esp_lcd_touch_handle_t tp = bsp_touch_get_handle();
+    if (!tp) return ESP_ERR_INVALID_STATE;
+    const uint8_t f = rv_settings_ptr()->touch_flags;
+    esp_err_t err = esp_lcd_touch_set_swap_xy(tp, (f & 0x01) != 0);
+    if (err == ESP_OK) err = esp_lcd_touch_set_mirror_x(tp, (f & 0x02) != 0);
+    if (err == ESP_OK) err = esp_lcd_touch_set_mirror_y(tp, (f & 0x04) != 0);
+    ESP_LOGI(TAG, "touch flags: swap=%d mirror_x=%d mirror_y=%d", (f & 1) != 0, (f & 2) != 0, (f & 4) != 0);
+    return err;
+}
+
 /** Scan del bus I2C: serve al bring-up per verificare sensori/moduli esterni. */
 static void i2c_scan(void)
 {

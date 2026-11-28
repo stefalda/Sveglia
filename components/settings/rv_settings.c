@@ -48,9 +48,43 @@ typedef struct {
     uint16_t presence_timeout_s;
 } rv_settings_v2_t;
 
+/* Layout v3 (offset temperatura, senza flag touch). */
+typedef struct {
+    uint32_t schema_version;
+    char tz[RV_TZ_LEN];
+    char wifi_ssid[RV_SSID_LEN + 1];
+    char wifi_pass[RV_PASS_LEN + 1];
+    uint8_t bright_day;
+    uint8_t bright_night;
+    uint16_t night_start_min[RV_NIGHT_DAYS];
+    uint16_t night_end_min[RV_NIGHT_DAYS];
+    bool auto_brightness;
+    uint8_t volume;
+    uint8_t snooze_minutes;
+    bool presence_enabled;
+    uint16_t presence_timeout_s;
+    int8_t temp_offset_dc;
+} rv_settings_v3_t;
+
 static rv_settings_t s_cfg;
 static SemaphoreHandle_t s_lock;
 static rv_settings_listener_t s_listener;
+
+#if defined(CONFIG_RV_TOUCH_SWAP_XY)
+#define RV_DEF_SWAP 1
+#else
+#define RV_DEF_SWAP 0
+#endif
+#if defined(CONFIG_RV_TOUCH_MIRROR_X)
+#define RV_DEF_MX 2
+#else
+#define RV_DEF_MX 0
+#endif
+#if defined(CONFIG_RV_TOUCH_MIRROR_Y)
+#define RV_DEF_MY 4
+#else
+#define RV_DEF_MY 0
+#endif
 
 static void settings_defaults(rv_settings_t *s)
 {
@@ -69,6 +103,7 @@ static void settings_defaults(rv_settings_t *s)
     s->presence_enabled = false;
     s->presence_timeout_s = RV_DEFAULT_PRESENCE_TIMEOUT_S;
     s->temp_offset_dc = 0;
+    s->touch_flags = (uint8_t)(RV_DEF_SWAP | RV_DEF_MX | RV_DEF_MY);
 }
 
 static uint8_t clamp_u8(int v, int lo, int hi)
@@ -100,6 +135,7 @@ esp_err_t rv_settings_validate(const rv_settings_t *s)
     if (s->snooze_minutes < 1 || s->snooze_minutes > 30) return ESP_ERR_INVALID_ARG;
     if (s->presence_timeout_s < 10 || s->presence_timeout_s > 3600) return ESP_ERR_INVALID_ARG;
     if (s->temp_offset_dc < -50 || s->temp_offset_dc > 50) return ESP_ERR_INVALID_ARG;
+    if (s->touch_flags & 0xF8) return ESP_ERR_INVALID_ARG;
     if (s->wifi_ssid[RV_SSID_LEN] != '\0') return ESP_ERR_INVALID_ARG;
     if (s->wifi_pass[RV_PASS_LEN] != '\0') return ESP_ERR_INVALID_ARG;
     return ESP_OK;
@@ -123,6 +159,7 @@ static void settings_sanitize(rv_settings_t *s)
     s->presence_timeout_s = clamp_u16(s->presence_timeout_s, 10, 3600);
     if (s->temp_offset_dc < -50) s->temp_offset_dc = -50;
     if (s->temp_offset_dc > 50) s->temp_offset_dc = 50;
+    s->touch_flags &= 0x07;
 }
 
 /* Migrazione v1 -> v2: la fascia notte scalare diventa per-giorno. */
@@ -168,6 +205,28 @@ static void migrate_from_v2(const rv_settings_v2_t *old, rv_settings_t *out)
     settings_sanitize(out);
 }
 
+/* Migrazione v3 -> v4: aggiunge i flag touch (default da Kconfig). */
+static void migrate_from_v3(const rv_settings_v3_t *old, rv_settings_t *out)
+{
+    settings_defaults(out);
+    memcpy(out->tz, old->tz, sizeof(out->tz));
+    memcpy(out->wifi_ssid, old->wifi_ssid, sizeof(out->wifi_ssid));
+    memcpy(out->wifi_pass, old->wifi_pass, sizeof(out->wifi_pass));
+    out->bright_day = old->bright_day;
+    out->bright_night = old->bright_night;
+    for (int i = 0; i < RV_NIGHT_DAYS; i++) {
+        out->night_start_min[i] = old->night_start_min[i];
+        out->night_end_min[i] = old->night_end_min[i];
+    }
+    out->auto_brightness = old->auto_brightness;
+    out->volume = old->volume;
+    out->snooze_minutes = old->snooze_minutes;
+    out->presence_enabled = old->presence_enabled;
+    out->presence_timeout_s = old->presence_timeout_s;
+    out->temp_offset_dc = old->temp_offset_dc;
+    settings_sanitize(out);
+}
+
 static esp_err_t settings_load_from_nvs(rv_settings_t *out)
 {
     nvs_handle_t h;
@@ -189,6 +248,15 @@ static esp_err_t settings_load_from_nvs(rv_settings_t *out)
     if (version == RV_SCHEMA_VERSION) {
         if (len != sizeof(rv_settings_t)) return ESP_ERR_INVALID_SIZE;
         memcpy(out, raw, sizeof(*out));
+        return ESP_OK;
+    }
+    if (version == 3) {
+        if (len != sizeof(rv_settings_v3_t)) return ESP_ERR_INVALID_SIZE;
+        rv_settings_v3_t old;
+        memcpy(&old, raw, sizeof(old));
+        ESP_LOGI(TAG, "migrazione impostazioni v3 -> v%d", RV_SCHEMA_VERSION);
+        migrate_from_v3(&old, out);
+        (void)rv_settings_save(out);
         return ESP_OK;
     }
     if (version == 2) {

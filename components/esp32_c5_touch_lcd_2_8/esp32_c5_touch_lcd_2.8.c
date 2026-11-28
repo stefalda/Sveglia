@@ -373,7 +373,11 @@ lv_display_t *bsp_display_start_with_config(const bsp_display_cfg_t *cfg)
     };
     disp_drv = esp_lv_adapter_register_display(&display);
     if (!disp_drv) goto failed;
-    if (touch_init(cfg, hor_res, ver_res) != ESP_OK) goto failed;
+    /* Il touch va configurato con le dimensioni NATIVE del pannello (240x320):
+     * esp_lcd_touch applica mirror_x/y PRIMA dello swap_xy, quindi i mirror usano
+     * x_max/y_max nativi. Passare le dimensioni landscape manda in underflow metà
+     * delle coordinate. La rotazione del touch si ottiene con swap_xy + i mirror. */
+    if (touch_init(cfg, BSP_LCD_H_RES, BSP_LCD_V_RES) != ESP_OK) goto failed;
     const esp_lv_adapter_touch_config_t touch = ESP_LV_ADAPTER_TOUCH_DEFAULT_CONFIG(disp_drv, tp);
     disp_indev = esp_lv_adapter_register_touch(&touch);
     if (!disp_indev || esp_lv_adapter_start() != ESP_OK) goto failed;

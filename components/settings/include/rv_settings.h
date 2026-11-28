@@ -15,7 +15,7 @@
 #include "esp_err.h"
 #include "rv_night.h"
 
-#define RV_SCHEMA_VERSION 3
+#define RV_SCHEMA_VERSION 4
 #define RV_TZ_LEN 48
 #define RV_SSID_LEN 32
 #define RV_PASS_LEN 64
@@ -56,6 +56,10 @@ typedef struct {
     /* Correzione della temperatura SHTC3: il sensore è vicino al display e
      * legge qualche grado in più. In decimi di °C, -50..+50 (±5,0 °C). */
     int8_t temp_offset_dc;
+
+    /* Mappatura del touch (bit0 swap_xy, bit1 mirror_x, bit2 mirror_y).
+     * Regolabile dalla schermata "Touch" senza riflashare. */
+    uint8_t touch_flags;
 } rv_settings_t;
 
 /** Carica le impostazioni da NVS (migrando/ripristinando se necessario). */

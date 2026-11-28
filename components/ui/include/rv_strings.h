@@ -56,6 +56,11 @@ typedef struct {
     const char *scanning;
     const char *no_networks;
     const char *networks;
+    const char *touch;
+    const char *touch_swap;
+    const char *touch_mx;
+    const char *touch_my;
+    const char *touch_hint;
     const char *weekday_short[7]; /* lun ... dom */
     const char *weekday_long[7];
     const char *month_short[12];

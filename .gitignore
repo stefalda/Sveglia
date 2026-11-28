@@ -8,3 +8,4 @@ sdkconfig.old
 *.map
 test_host/build/
 .DS_Store
+.backups/

@@ -30,6 +30,13 @@ static alarm_slot_t s_slots[RV_ALARM_MAX];
 static int s_count;
 static SemaphoreHandle_t s_lock;
 
+/** Lock creato on-demand: le API pubbliche sono usabili anche prima di rv_alarm_init(). */
+static SemaphoreHandle_t alarm_lock(void)
+{
+    if (!s_lock) s_lock = xSemaphoreCreateMutex();
+    return s_lock;
+}
+
 static bool s_ringing;
 static uint32_t s_ring_id;
 static bool s_snoozed;
@@ -71,7 +78,14 @@ static void load_all(void)
     }
 
     uint8_t schema = 0;
-    if (nvs_get_u8(h, NVS_KEY_SCHEMA, &schema) != ESP_OK || schema != RV_ALARM_SCHEMA) {
+    esp_err_t schema_err = nvs_get_u8(h, NVS_KEY_SCHEMA, &schema);
+    if (schema_err == ESP_ERR_NVS_NOT_FOUND) {
+        /* primo avvio: nessun archivio sveglie */
+        nvs_close(h);
+        s_count = 0;
+        return;
+    }
+    if (schema_err != ESP_OK || schema != RV_ALARM_SCHEMA) {
         ESP_LOGW(TAG, "schema sveglie %u != %d: archivio azzerato", (unsigned)schema, RV_ALARM_SCHEMA);
         (void)nvs_erase_all(h);
         (void)nvs_commit(h);
@@ -148,7 +162,7 @@ static void alarm_task(void *arg)
         time_t now = rv_clock_now();
         if (!rv_clock_time_valid()) continue;
 
-        xSemaphoreTake(s_lock, portMAX_DELAY);
+        xSemaphoreTake(alarm_lock(), portMAX_DELAY);
 
         if (s_snoozed && s_snooze_until > 0 && now >= s_snooze_until) {
             /* riattiva la sveglia che era in snooze */
@@ -204,11 +218,10 @@ static void alarm_task(void *arg)
 
 esp_err_t rv_alarm_init(void)
 {
-    if (!s_lock) s_lock = xSemaphoreCreateMutex();
-    if (!s_lock) return ESP_ERR_NO_MEM;
+    if (!alarm_lock()) return ESP_ERR_NO_MEM;
 
     load_all();
-    xSemaphoreTake(s_lock, portMAX_DELAY);
+    xSemaphoreTake(alarm_lock(), portMAX_DELAY);
     recalc_locked(rv_clock_now());
     xSemaphoreGive(s_lock);
 
@@ -218,7 +231,7 @@ esp_err_t rv_alarm_init(void)
 
 int rv_alarm_count(void)
 {
-    xSemaphoreTake(s_lock, portMAX_DELAY);
+    xSemaphoreTake(alarm_lock(), portMAX_DELAY);
     int n = s_count;
     xSemaphoreGive(s_lock);
     return n;
@@ -227,7 +240,7 @@ int rv_alarm_count(void)
 int rv_alarm_list(rv_alarm_cfg_t *out, int max)
 {
     if (!out || max <= 0) return 0;
-    xSemaphoreTake(s_lock, portMAX_DELAY);
+    xSemaphoreTake(alarm_lock(), portMAX_DELAY);
     int n = s_count < max ? s_count : max;
     for (int i = 0; i < n; i++) out[i] = s_slots[i].cfg;
     xSemaphoreGive(s_lock);
@@ -237,7 +250,7 @@ int rv_alarm_list(rv_alarm_cfg_t *out, int max)
 bool rv_alarm_get(uint32_t id, rv_alarm_cfg_t *out)
 {
     bool found = false;
-    xSemaphoreTake(s_lock, portMAX_DELAY);
+    xSemaphoreTake(alarm_lock(), portMAX_DELAY);
     for (int i = 0; i < s_count; i++) {
         if (s_slots[i].cfg.id != id) continue;
         if (out) *out = s_slots[i].cfg;
@@ -258,7 +271,7 @@ esp_err_t rv_alarm_upsert(const rv_alarm_cfg_t *cfg, uint32_t *assigned_id)
     if (in.repeat_mode == RV_ALARM_REPEAT_ONCE) in.weekday_mask = 0;
     if (!rv_alarm_cfg_valid(&in)) return ESP_ERR_INVALID_ARG;
 
-    xSemaphoreTake(s_lock, portMAX_DELAY);
+    xSemaphoreTake(alarm_lock(), portMAX_DELAY);
     int idx = -1;
     for (int i = 0; i < s_count; i++) {
         if (in.id != 0 && s_slots[i].cfg.id == in.id) {
@@ -292,7 +305,7 @@ esp_err_t rv_alarm_upsert(const rv_alarm_cfg_t *cfg, uint32_t *assigned_id)
 
 esp_err_t rv_alarm_delete(uint32_t id)
 {
-    xSemaphoreTake(s_lock, portMAX_DELAY);
+    xSemaphoreTake(alarm_lock(), portMAX_DELAY);
     int idx = -1;
     for (int i = 0; i < s_count; i++) {
         if (s_slots[i].cfg.id == id) {
@@ -315,7 +328,7 @@ esp_err_t rv_alarm_delete(uint32_t id)
 
 esp_err_t rv_alarm_set_enabled(uint32_t id, bool enabled)
 {
-    xSemaphoreTake(s_lock, portMAX_DELAY);
+    xSemaphoreTake(alarm_lock(), portMAX_DELAY);
     esp_err_t err = ESP_ERR_NOT_FOUND;
     for (int i = 0; i < s_count; i++) {
         if (s_slots[i].cfg.id != id) continue;
@@ -333,7 +346,7 @@ void rv_alarm_get_state(rv_alarm_state_t *out)
 {
     if (!out) return;
     memset(out, 0, sizeof(*out));
-    xSemaphoreTake(s_lock, portMAX_DELAY);
+    xSemaphoreTake(alarm_lock(), portMAX_DELAY);
     out->ringing = s_ringing;
     out->ringing_id = s_ring_id;
     out->snoozed = s_snoozed;
@@ -361,7 +374,7 @@ time_t rv_alarm_next_at(void)
 
 esp_err_t rv_alarm_snooze(void)
 {
-    xSemaphoreTake(s_lock, portMAX_DELAY);
+    xSemaphoreTake(alarm_lock(), portMAX_DELAY);
     if (!s_ringing) {
         xSemaphoreGive(s_lock);
         return ESP_ERR_INVALID_STATE;
@@ -388,7 +401,7 @@ esp_err_t rv_alarm_snooze(void)
 
 esp_err_t rv_alarm_stop(void)
 {
-    xSemaphoreTake(s_lock, portMAX_DELAY);
+    xSemaphoreTake(alarm_lock(), portMAX_DELAY);
     uint32_t id = s_ring_id;
     stop_ring_locked();
     for (int i = 0; i < s_count; i++) {

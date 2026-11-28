@@ -18,12 +18,12 @@ Riferimenti usati:
 
 | Voce | Valore verificato | Fonte |
 |---|---|---|
-| Modulo | ESP32-C5-WROOM-1-**N32R8** | schematico (U5) |
-| Flash | **32 MB** (modulo), layout esempi Waveshare **16 MB** | schematico + `docs/compatibility.md` |
+| Modulo | ESP32-C5-WROOM-1-**N32R8**, chip **ESP32-C5HR8** (rev v1.2, no flash interna) | schematico + `esptool flash_id` **verificato sulla board** |
+| Flash | **32 MB esterne — confermato** (`Detected flash size: 32MB`); progetto allineato a 32 MB | `esptool flash_id` + log di boot |
 | PSRAM | 8 MB, quad, 80 MHz | schematico + `sdkconfig.defaults` esempi |
 | MCU | ESP32-C5, RISC-V single-core, Wi-Fi 6 dual band 2,4/5 GHz, BLE, 802.15.4 | datasheet |
-| Display | ST7789 IPS 2,8" 240×320, SPI @ 80 MHz | `bsp/display.h` |
-| Touch | CST3530 capacitivo, I²C (indirizzo 0x15) | `bsp/touch.h`, driver Waveshare |
+| Display | ST7789 IPS 2,8" 240×320, SPI @ 80 MHz — **inizializzato, backlight OK** | `bsp/display.h` + log di boot |
+| Touch | CST3530 capacitivo, I²C **indirizzo 0x58** | scan I2C verificato sulla board |
 | Audio | codec ES8311 + amplificatore NS4150B + microfono onboard | schematico (U4, U7, MIC1) |
 | RTC | PCF85063A + cristallo 32,768 kHz + ingresso backup | schematico (U6, Y1, J7) |
 | Sensori | SHTC3 (T/UR), QMI8658 (IMU), ADC batteria via CH32V003 | schematico |
@@ -31,14 +31,16 @@ Riferimenti usati:
 | Storage | slot microSD su SPI condiviso col display | schematico (TF1) |
 | Alimentazione | USB-C 5 V (VBUS), charger ETA6098, buck-boost MP1605 → 3,3 V, LDO RT9193-33 per analogica | schematico |
 
-⚠ **Flash**: il modulo dichiarato è N32R8 (32 MB) ma tutti gli esempi e la factory usano un layout da 16 MB.
-Il progetto adotta 16 MB (conservativo). Da confermare con:
+**Verificato sulla board ricevuta (27/11/2026):**
 
-```bash
-esptool.py --chip esp32c5 flash_id
+```
+Chip is ESP32-C5HR8 (revision v1.2)  — No Embedded Flash, Embedded PSRAM 8MB (AP_3v3)
+Crystal 48MHz — USB mode: USB-Serial/JTAG — MAC 10:bd:a3:dc:2b:64
+Detected flash size: 32MB
 ```
 
-Se il chip riporta 32 MB si può allargare la tabella partizioni (es. OTA + storage audio) senza altre modifiche.
+Layout partizioni del progetto (aggiornato a 32 MB): nvs 24 K, phy_init 4 K,
+factory **6 MB** @0x10000, storage 4 MB @0x610000. Restano ~26 MB liberi per asset/OTA futuri.
 
 ---
 
@@ -209,6 +211,9 @@ I2S0 (BCLK 24, LRCLK 25, DOUT 26, DIN 27, no MCLK)
 ## 9. RTC e backup
 
 - PCF85063A su I²C (0x51) con cristallo 32,768 kHz (Y1) e condensatori 22 pF.
+- **Verificato**: la board di serie arriva con l'RTC impostato a `2025-01-01 12:00` e mantiene l'ora
+  finché è alimentata; senza batteria tampone su J7, un blackout riporta l'ora al default e il firmware
+  mostra `--:--` finché non arriva NTP (comportamento atteso, documentato).
 - Alimentazione: 3,3 V tramite diodo D5; **J7** (2 pin) è l'ingresso della batteria tampone, protetto da
   D6 (B5819WS) e filtrato da C58 (1 µF). ⚠ La batteria tampone (CR2032/LIR2032 o supercap) **non è inclusa**:
   senza di essa, dopo un blackout l'ora si perde e serve NTP.
@@ -250,13 +255,13 @@ la console.
 
 ## 12. Rischi e punti non verificabili da qui
 
-1. **Flash 32 MB vs 16 MB**: layout partizioni scelto a 16 MB. Confermare con `esptool.py flash_id`.
+1. ~~**Flash 32 MB vs 16 MB**~~: ✅ risolto, 32 MB confermati, progetto allineato.
 2. **GPIO2/GPIO3 strapping**: non documentati nel repo; verificare sul datasheet C5 prima di usarli.
 3. **Batteria tampone RTC**: non inclusa. Senza di essa, "offline-first" vale solo con RTC alimentato o dopo NTP.
 4. **Speaker in confezione**: dichiarato dalla pagina prodotto, da verificare alla consegna.
 5. **Risoluzione PWM al minimo**: 1 % ≈ 2 step su 255; la modalità notte potrebbe sfarfallare o essere troppo
-   luminosa. Mitigazione software: rampa + step minimo 1 %, ma la resa dipende dal pannello. Lo stesso PWM a 0
-   viene usato per spegnere il display: verificare che da 0 si possa sempre tornare su.
+   luminosa. Mitigazione software: rampa + step minimo 1 %, ma la resa dipende dal pannello.
+   ✅ **Verificato che da PWM 0 il display si riaccende al tocco**: lo spegnimento a 0 è sicuro.
 6. **Consumo reale** a backlight 100 % + audio: da misurare (alimentatore da 2 A).
 7. **ES8311 senza MCLK**: sample rate non standard potrebbero degradare; usiamo 24 kHz come Waveshare.
 8. **I²C condiviso**: BH1750 + 6 dispositivi onboard; a 400 kHz con 2 kΩ di pull-up il carico capacitivo è
@@ -337,8 +342,8 @@ via USB. Se si collega il radar su J6 è obbligatorio passare a
 | Fase | Stato | Note |
 |---|---|---|
 | 0 — Ricognizione hardware | ✅ completata | questo documento |
-| 1 — Scheletro firmware e UI | ✅ implementata, ⏳ da validare su hardware | 5 schermate LVGL, tema scuro, navigazione |
-| 2 — Orologio e persistenza | ✅ implementata, ⏳ da validare | RTC + SNTP + TZ POSIX, NVS con `schema_version` |
+| 1 — Scheletro firmware e UI | ✅ **validata su hardware** | display, touch, backlight, navigazione e gesti schermo funzionanti |
+| 2 — Orologio e persistenza | 🟡 RTC e NVS validati su hardware; NTP da provare | RTC + SNTP + TZ POSIX, NVS con `schema_version` |
 | 3 — Sveglie e audio | 🟡 parziale | scheduler + CRUD + snooze/stop + **una tantum** + policy "la seconda non suona" + rampa volume; manca la verifica audio reale |
 | 4 — Sensori e display adattivo | 🟡 parziale | SHTC3 ok, rampa luminosità, fascia notte per giorno e gesti schermo ok; BH1750 e radar solo stub |
 | 5 — Stabilizzazione MVP | ⏳ | soak 48 h, blackout, cambio ora, consumi |

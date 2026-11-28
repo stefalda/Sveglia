@@ -4,7 +4,7 @@
  * Ordine di inizializzazione (dipendenze esplicite):
  *   board (BSP: bus, display+LVGL, audio, RTC, sensori, Wi-Fi driver)
  *   -> settings (NVS) -> clock (TZ + RTC) -> audio -> sensors
- *   -> ui (schermate) -> display show -> luminosità -> alarm -> rete
+ *   -> alarm (scheduler) -> ui (schermate) -> display show -> luminosità -> rete
  */
 #include <stdbool.h>
 
@@ -51,19 +51,21 @@ void app_main(void)
     /* 6. Radar presenza: stub finché il modulo non è collegato. */
     (void)rv_presence_init();
 
-    /* 7. UI: va creata prima di accendere la retroilluminazione. */
+    /* 7. Scheduler sveglie: indipendente da UI e rete, va pronto prima della UI
+     *    (la schermata iniziale legge già stato ed elenco sveglie). */
+    ESP_ERROR_CHECK(rv_alarm_init());
+
+    /* 8. UI: va creata prima di accendere la retroilluminazione. */
+    ESP_ERROR_CHECK(rv_board_brightness_prepare());
     ESP_ERROR_CHECK(rv_ui_init());
     ESP_ERROR_CHECK(bsp_display_show());
 
-    /* 8. Luminosità adattiva (fascia notte, sensore luce, presenza). */
+    /* 9. Luminosità adattiva (fascia notte, sensore luce, presenza). */
     ESP_ERROR_CHECK(rv_board_brightness_start());
 
 #if CONFIG_RV_UI_BOOT_BEEP
     rv_audio_test_beep(rv_settings_ptr()->volume);
 #endif
-
-    /* 9. Scheduler sveglie: indipendente da UI e rete. */
-    ESP_ERROR_CHECK(rv_alarm_init());
 
     /* 10. Rete e NTP: se manca, il dispositivo resta pienamente usabile. */
     if (rv_net_init() != ESP_OK) ESP_LOGW(TAG, "rete non inizializzata: modalità offline");

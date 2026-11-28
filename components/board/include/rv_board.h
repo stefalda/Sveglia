@@ -25,6 +25,9 @@ esp_err_t rv_board_init(void);
 /** Esito dei singoli inizializzatori del BSP (diagnostica/post-mortem). */
 const bsp_init_status_t *rv_board_status(void);
 
+/** Pre-imposta la luminosità prima di `bsp_display_show()` (evita il lampo a 100%). */
+esp_err_t rv_board_brightness_prepare(void);
+
 /** Avvia il task che applica la luminosità e gestisce lo stato dello schermo. */
 esp_err_t rv_board_brightness_start(void);
 

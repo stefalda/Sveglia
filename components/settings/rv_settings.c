@@ -211,7 +211,11 @@ esp_err_t rv_settings_init(void)
         settings_sanitize(&loaded);
         if (rv_settings_validate(&loaded) == ESP_OK) {
             s_cfg = loaded;
-            ESP_LOGI(TAG, "impostazioni caricate da NVS (schema v%u)", (unsigned)loaded.schema_version);
+            char night[32];
+            rv_settings_night_summary(&s_cfg, night, sizeof(night));
+            ESP_LOGI(TAG, "impostazioni da NVS: schema v%u, bright %u/%u %%, vol %u, notte %s, tz %s",
+                     (unsigned)loaded.schema_version, loaded.bright_day, loaded.bright_night, loaded.volume, night,
+                     loaded.tz);
             return ESP_OK;
         }
         ESP_LOGW(TAG, "impostazioni invalide in NVS: ripristino default");
@@ -220,6 +224,8 @@ esp_err_t rv_settings_init(void)
     }
 
     settings_defaults(&s_cfg);
+    ESP_LOGI(TAG, "impostazioni di default: bright %u/%u %%, vol %u, notte 22:00-08:00", s_cfg.bright_day,
+             s_cfg.bright_night, s_cfg.volume);
     rv_settings_t d = s_cfg;
     (void)rv_settings_save(&d);
     return ESP_OK;

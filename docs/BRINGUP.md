@@ -1,5 +1,7 @@
 # Bring-up sulla board (checklist)
 
+Eseguita sul dispositivo ricevuto il 27/11/2026: i punti ✅ sono già verificati.
+
 Da eseguire quando la ESP32-C5-Touch-LCD-2.8 arriva, **in quest'ordine**.
 Ogni passo ha un criterio oggettivo di superamento: se falla, fermarsi e indagare prima del successivo.
 
@@ -13,10 +15,10 @@ esptool.py --chip esp32c5 -p /dev/cu.usbmodem* flash_id
 | Verifica | Atteso | Se diverso |
 |---|---|---|
 | Chip | `ESP32-C5` | cavo/porta errati |
-| Flash | 32 MB (modulo N32R8) o 16 MB | aggiornare `sdkconfig.defaults` + `partitions.csv` |
+| Flash | **32 MB** (verificato) | se diverso: aggiornare `sdkconfig.defaults` + `partitions.csv` |
 | Porta | `/dev/cu.usbmodem*` (USB-Serial/JTAG nativo) | provare un altro cavo **dati** |
 
-⚠ Il progetto assume 16 MB: se il chip riporta 32 MB si può allargare la partizione app in seguito.
+✅ Sul dispositivo ricevuto: ESP32-C5HR8 rev v1.2, 32 MB di flash, 8 MB PSRAM — già validato.
 
 ## 1. Firmware di fabbrica (10 min)
 
@@ -28,7 +30,7 @@ Prima di flashare il nostro firmware:
 
 Serve a distinguere un problema **hardware** da un problema **del nostro firmware**.
 
-## 2. Primo flash del nostro firmware
+## 2. Primo flash del nostro firmware ✅
 
 ```bash
 idf.py build
@@ -39,7 +41,7 @@ idf.py -p /dev/cu.usbmodem* flash monitor
 
 ```
 rv_board:  BSP: i2c=ESP_OK expander=ESP_OK display=ESP_OK touch=ESP_OK audio=ESP_OK rtc=... env=... wifi=...
-rv_board:  I2C scan: 0x15 0x18 0x24 0x51 0x6b/0x6a 0x70      (touch, codec, expander, RTC, IMU, SHTC3)
+rv_board:  I2C scan: 0x18 0x24 0x51 0x58 0x6b 0x70            (codec, expander, RTC, touch, IMU, SHTC3)
 rv_board:  luminosità iniziale 60%  (o XX% (notte) se avvii in fascia notturna)
 rv_settings: impostazioni caricate da NVS
 rv_clock:  ora inizializzata da RTC: ...   oppure  "RTC non disponibile/valido: attendo NTP"
@@ -82,7 +84,7 @@ app:       avvio completato
 | Reboot in allarme | riavviare durante l'allarme | nessun allarme fantasma, nessun doppio fire |
 | Cambio ora | impostare l'ora avanti di 1 h | nessuna doppia attivazione |
 
-## 5. Schermo a gesti
+## 5. Schermo a gesti ✅ (tap e doppio tocco verificati dai log)
 
 | Gesto | Stato di partenza | Atteso | Log |
 |---|---|---|---|

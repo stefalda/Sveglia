@@ -8,4 +8,12 @@ menu "Radiosveglia — UI"
             audio (ES8311 + NS4150B + speaker) durante il bring-up.
             Disabilitare a prodotto finito.
 
+    config RV_LOG_HEARTBEAT
+        bool "Heartbeat diagnostico ogni 60 s"
+        default y
+        help
+            Una riga di log al minuto con ora, temperatura/umidità, prossima sveglia,
+            luminosità, stato schermo e heap libero. Utile per soak test e bring-up.
+            Da disabilitare a prodotto finito.
+
 endmenu

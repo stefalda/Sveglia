@@ -220,10 +220,25 @@ static void brightness_task(void *arg)
     }
 }
 
-esp_err_t rv_board_brightness_start(void)
+static int start_brightness(void)
 {
     const rv_settings_t *st = rv_settings_ptr();
-    int start = rv_board_night_mode_active() ? st->bright_night : st->bright_day;
+    return rv_board_night_mode_active() ? st->bright_night : st->bright_day;
+}
+
+esp_err_t rv_board_brightness_prepare(void)
+{
+    /* il BSP memorizza il valore e lo applica in bsp_display_show() */
+    int start = start_brightness();
+    s_applied = start;
+    esp_err_t err = bsp_display_brightness_set(start);
+    if (err != ESP_OK) ESP_LOGW(TAG, "set brightness: %s", esp_err_to_name(err));
+    return err;
+}
+
+esp_err_t rv_board_brightness_start(void)
+{
+    int start = start_brightness();
     s_applied = start;
     esp_err_t err = bsp_display_brightness_set(start);
     if (err != ESP_OK) ESP_LOGW(TAG, "set brightness: %s", esp_err_to_name(err));

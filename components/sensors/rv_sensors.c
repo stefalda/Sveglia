@@ -57,9 +57,12 @@ static void sensors_task(void *arg)
 {
     (void)arg;
     uint32_t tick = 0;
+    /* il bus I2C è molto trafficato subito dopo il boot (touch/LVGL): parte un attimo dopo */
+    vTaskDelay(pdMS_TO_TICKS(1000));
 
     for (;;) {
-        if (tick % (ENV_PERIOD_MS / 1000) == 0) {
+        static bool env_failed_once;
+        if (tick % (ENV_PERIOD_MS / 1000) == 0 || (env_failed_once && tick % 2 == 0)) {
             float t = 0.0f, h = 0.0f;
             esp_err_t err = bsp_environment_get_data(&t, &h);
             xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -69,7 +72,14 @@ static void sensors_task(void *arg)
                 s_data.env_valid = true;
             }
             xSemaphoreGive(s_lock);
-            if (err != ESP_OK) ESP_LOGW(TAG, "SHTC3 non disponibile: %s", esp_err_to_name(err));
+            /* un primo campione può fallire subito dopo il boot: riprova senza aspettare 30 s */
+            if (err != ESP_OK && !env_failed_once) {
+                /* il primo campione dopo il boot può fallire: riprova entro 2 s, senza allarme */
+                ESP_LOGI(TAG, "primo campione SHTC3 non riuscito (%s): riprovo", esp_err_to_name(err));
+            } else if (err != ESP_OK) {
+                ESP_LOGW(TAG, "SHTC3 non disponibile: %s", esp_err_to_name(err));
+            }
+            env_failed_once = err != ESP_OK;
         }
 
 #if CONFIG_RV_ENABLE_BH1750

@@ -5,6 +5,8 @@
 
 #include "bsp/esp-bsp.h"
 #include "esp_log.h"
+#include "esp_system.h"
+#include "sdkconfig.h"
 #include "lvgl.h"
 #include "rv_alarm.h"
 #include "rv_alarm_core.h"
@@ -181,7 +183,12 @@ static void sync_wake_layer(void)
 /* ---------------------------------------------------------------- gesti tocco */
 
 static bool s_pressed_prev;
-static uint32_t s_last_press_ms;
+static uint32_t s_press_start_ms;
+static uint32_t s_last_tap_ms;
+
+/* Un tocco è valido solo se la pressione dura almeno TAP_MIN_PRESS_MS: scarta i
+ * rimbalzi dell'IRQ del CST3530, che altrimenti generano falsi doppi tocchi. */
+#define TAP_MIN_PRESS_MS 30
 
 static void tap_poll_cb(lv_timer_t *t)
 {
@@ -192,14 +199,21 @@ static void tap_poll_cb(lv_timer_t *t)
     bool pressed = lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED;
     uint32_t now = lv_tick_get();
 
-    if (pressed && !s_pressed_prev) { /* fronte di pressione */
-        uint32_t dt = now - s_last_press_ms;
-        if (s_last_press_ms != 0 && dt <= DOUBLE_TAP_MS) {
-            s_last_press_ms = 0;
-            rv_display_double_tap();
-        } else {
-            s_last_press_ms = now ? now : 1;
-            rv_display_tap();
+    if (pressed && !s_pressed_prev) {
+        s_press_start_ms = now ? now : 1;
+    } else if (!pressed && s_pressed_prev) { /* fine pressione: valuta il tap */
+        uint32_t dur = now - s_press_start_ms;
+        if (dur >= TAP_MIN_PRESS_MS) {
+            uint32_t dt = (s_last_tap_ms != 0) ? (now - s_last_tap_ms) : 0;
+            bool is_double = (s_last_tap_ms != 0) && (dt <= DOUBLE_TAP_MS);
+            ESP_LOGI(TAG, "tap %u ms%s", (unsigned)dur, is_double ? " (doppio)" : "");
+            if (is_double) {
+                s_last_tap_ms = 0;
+                rv_display_double_tap();
+            } else {
+                s_last_tap_ms = now ? now : 1;
+                rv_display_tap();
+            }
         }
     }
     s_pressed_prev = pressed;
@@ -838,6 +852,25 @@ static void tick_cb(lv_timer_t *t)
     if (++counter % 8) return;
 
     if (s_night_dirty) night_store_from_rollers();
+
+#if CONFIG_RV_LOG_HEARTBEAT
+    {
+        static uint32_t hb;
+        if (++hb % 30 == 0) { /* 30 x 2 s = 60 s */
+            struct tm tm_now;
+            char clock_txt[24] = "--:--";
+            if (rv_clock_get_tm(&tm_now)) snprintf(clock_txt, sizeof(clock_txt), "%02d:%02d", tm_now.tm_hour, tm_now.tm_min);
+            rv_sensors_t s;
+            rv_sensors_get(&s);
+            rv_alarm_state_t as;
+            rv_alarm_get_state(&as);
+            ESP_LOGI(TAG, "hb %s T=%.1f H=%.0f next=%ld ring=%d bright=%d disp=%d heap=%u", clock_txt,
+                     (double)s.temperature_c, (double)s.humidity_pct, (long)as.next_at, (int)as.ringing,
+                     rv_board_brightness_get(), (int)rv_display_mode(),
+                     (unsigned)esp_get_free_heap_size());
+        }
+    }
+#endif
 
     float vbat = rv_board_battery_voltage();
     char buf[16];

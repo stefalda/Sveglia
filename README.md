@@ -11,8 +11,8 @@ consumo notturno ridotto. Niente cloud, niente app: il dispositivo è autonomo.
 | Fase | Stato |
 |---|---|
 | 0 — Ricognizione hardware | ✅ [`docs/HARDWARE.md`](docs/HARDWARE.md) |
-| 1 — Scheletro firmware + UI | ✅ compilata, ⏳ da validare sulla board |
-| 2 — Orologio + persistenza | ✅ compilata, ⏳ da validare (RTC/NTP) |
+| 1 — Scheletro firmware + UI | ✅ **validata sulla board** (display, touch, backlight, gesti) |
+| 2 — Orologio + persistenza | 🟡 RTC e NVS validati, NTP da provare con Wi-Fi |
 | 3 — Sveglie + audio | 🟡 scheduler/CRUD/snooze/una tantum pronti, audio da ascoltare |
 | 4 — Sensori + display adattivo | 🟡 SHTC3 e rampa luminosità pronti, BH1750/radar stub |
 | 5 — Stabilizzazione MVP | ⏳ |

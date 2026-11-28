@@ -563,11 +563,6 @@ static void update_home(void)
              rv_clock_ntp_synced() ? rv_str.ntp_ok : rv_str.ntp_wait);
     lv_label_set_text(s_lbl_status, buf);
 
-    float vbat = rv_board_battery_voltage();
-    if (vbat > 2.5f) snprintf(buf, sizeof(buf), "%.2fV", (double)vbat);
-    else buf[0] = '\0';
-    lv_label_set_text(s_lbl_batt, buf);
-
     /* schermata sveglia attiva */
     if (st.ringing && !s_ring_shown) {
         rv_alarm_cfg_t a;
@@ -610,6 +605,13 @@ static void tick_cb(lv_timer_t *t)
 
     /* il resto è più costoso (I2C/ADC): una volta ogni ~2 s */
     if (++counter % 8) return;
+
+    /* letture "costose" (ADC/I2C) a 0,5 Hz */
+    float vbat = rv_board_battery_voltage();
+    char buf[16];
+    if (vbat > 2.5f) snprintf(buf, sizeof(buf), "%.2fV", (double)vbat);
+    else buf[0] = '\0';
+    lv_label_set_text(s_lbl_batt, buf);
 
     if (lv_screen_active() == s_scr_settings) update_settings_info();
     if (s_list_dirty && lv_screen_active() == s_scr_alarms) {

@@ -2,7 +2,10 @@
 
 #include <string.h>
 
+#include <stdio.h>
+
 #include "bsp/esp-bsp.h"
+#include "driver/i2c_master.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -30,6 +33,22 @@ static void log_status(const bsp_init_status_t *st)
              esp_err_to_name(st->sdcard));
 }
 
+/** Scan del bus I2C: serve al bring-up per verificare sensori/moduli esterni. */
+static void i2c_scan(void)
+{
+    i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
+    if (!bus) return;
+    char found[96] = {0};
+    size_t used = 0;
+    for (uint8_t addr = 0x08; addr < 0x78; addr++) {
+        if (i2c_master_probe(bus, addr, 50) != ESP_OK) continue;
+        int n = snprintf(found + used, sizeof(found) - used, "%s0x%02x", used ? " " : "", addr);
+        if (n < 0 || (size_t)n >= sizeof(found) - used) break;
+        used += (size_t)n;
+    }
+    ESP_LOGI(TAG, "I2C scan: %s", used ? found : "nessun dispositivo");
+}
+
 esp_err_t rv_board_init(void)
 {
     esp_err_t err = bsp_init();
@@ -40,6 +59,7 @@ esp_err_t rv_board_init(void)
     const bsp_init_status_t *st = bsp_get_init_status();
     if (st) log_status(st);
     if (st && st->display != ESP_OK) return st->display ? st->display : ESP_FAIL;
+    i2c_scan();
     return ESP_OK;
 }
 

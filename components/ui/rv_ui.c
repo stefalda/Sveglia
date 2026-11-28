@@ -112,6 +112,15 @@ static void load_screen(lv_obj_t *scr)
     if (scr) lv_screen_load(scr);
 }
 
+static void rebuild_alarm_list(void);
+
+static void show_alarms(void)
+{
+    load_screen(s_scr_alarms);
+    rebuild_alarm_list();
+    s_list_dirty = false;
+}
+
 void rv_ui_show_home(void)
 {
     load_screen(s_scr_home);
@@ -122,8 +131,7 @@ void rv_ui_show_home(void)
 static void on_home_alarms(lv_event_t *e)
 {
     (void)e;
-    s_list_dirty = true;
-    load_screen(s_scr_alarms);
+    show_alarms();
 }
 
 static void on_home_settings(lv_event_t *e)
@@ -166,8 +174,6 @@ static void build_home(void)
 }
 
 /* ---------------------------------------------------------------- elenco sveglie */
-
-static void rebuild_alarm_list(void);
 
 static void on_switch_changed(lv_event_t *e)
 {
@@ -327,23 +333,20 @@ static void on_edit_save(lv_event_t *e)
     esp_err_t err = rv_alarm_upsert(&cfg, &id);
     if (err != ESP_OK) ESP_LOGW(TAG, "salvataggio sveglia: %s", esp_err_to_name(err));
 
-    s_list_dirty = true;
-    load_screen(s_scr_alarms);
+    show_alarms();
 }
 
 static void on_edit_delete(lv_event_t *e)
 {
     (void)e;
     if (s_edit_cfg.id) (void)rv_alarm_delete(s_edit_cfg.id);
-    s_list_dirty = true;
-    load_screen(s_scr_alarms);
+    show_alarms();
 }
 
 static void on_edit_back(lv_event_t *e)
 {
     (void)e;
-    s_list_dirty = true;
-    load_screen(s_scr_alarms);
+    show_alarms();
 }
 
 static void build_edit(void)

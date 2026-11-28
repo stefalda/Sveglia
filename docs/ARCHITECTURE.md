@@ -114,6 +114,29 @@ Migrazione: `rv_settings_init()` legge il blob in un buffer grezzo e switcha su 
 Per le sveglie la chiave `ver` fa da guardia: se il layout di `rv_alarm_cfg_t` cambia, l'archivio
 viene azzerato invece di essere interpretato male.
 
+## Font e localizzazione
+
+I font built-in di LVGL (Montserrat 14…48) coprono solo ASCII 32–126: gli accenti italiani e i simboli
+`°`/`·` uscivano come quadratini. Il progetto usa font propri in `components/ui/fonts/`, generati con
+`lv_font_conv` dal Montserrat variabile di Google Fonts, range `0x20-0x7F` + `0xA0-0xFF` (Latin-1),
+bpp 4, senza compressione. Rigenerazione:
+
+```bash
+npx lv_font_conv@1.5.2 --font 'Montserrat[wght].ttf' -r 0x20-0x7F -r 0xA0-0xFF \
+  --size 16 --bpp 4 --format lvgl --no-compress --force-fast-kern-format \
+  --lv-include lvgl.h -o components/ui/fonts/rv_font_16.c
+```
+
+Dimensioni: 14 (testi minuti, info), 16 (etichette e pulsanti), 20 (titoli, valori), 28 (separatore
+orologio, roller), 48 (ora). `LV_FONT_DEFAULT_MONTSERRAT_14` resta attivo per i widget LVGL interni
+(tastiera).
+
+## Orientamento (landscape 320×240)
+
+La UI è progettata per 320×240. La rotazione è applicata dal pannello (vedi `docs/VENDORED.md`),
+`CONFIG_RV_DISPLAY_ROTATION=90`. Se l'immagine risulta capovolta si passa a 270 da menuconfig; la
+mappatura del touch si corregge con `CONFIG_RV_TOUCH_SWAP_XY/MIRROR_X/MIRROR_Y` senza toccare il codice.
+
 ## Stringhe e localizzazione
 
 `rv_strings.h/.c` espone una tabella `rv_strings_t` con tutte le stringhe italiane.

@@ -22,7 +22,7 @@ Riferimenti usati:
 | Flash | **32 MB esterne — confermato** (`Detected flash size: 32MB`); progetto allineato a 32 MB | `esptool flash_id` + log di boot |
 | PSRAM | 8 MB, quad, 80 MHz | schematico + `sdkconfig.defaults` esempi |
 | MCU | ESP32-C5, RISC-V single-core, Wi-Fi 6 dual band 2,4/5 GHz, BLE, 802.15.4 | datasheet |
-| Display | ST7789 IPS 2,8" 240×320, SPI @ 80 MHz — **inizializzato, backlight OK** | `bsp/display.h` + log di boot |
+| Display | ST7789 IPS 2,8" 240×320, SPI @ 80 MHz — **inizializzato, backlight OK, usato in landscape 320×240** | `bsp/display.h` + log di boot |
 | Touch | CST3530 capacitivo, I²C **indirizzo 0x58** | scan I2C verificato sulla board |
 | Audio | codec ES8311 + amplificatore NS4150B + microfono onboard | schematico (U4, U7, MIC1) |
 | RTC | PCF85063A + cristallo 32,768 kHz + ingresso backup | schematico (U6, Y1, J7) |

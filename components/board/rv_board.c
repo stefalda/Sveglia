@@ -5,7 +5,9 @@
 
 #include "bsp/esp-bsp.h"
 #include "driver/i2c_master.h"
+#include "esp_check.h"
 #include "esp_log.h"
+#include "nvs_flash.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -21,17 +23,33 @@ static const char *TAG = "rv_board";
 #define RAMP_STEP 3
 #define RAMP_PERIOD_MS 200
 
+/* I simboli Kconfig booleani non sono definiti quando valgono n */
+#if defined(CONFIG_RV_TOUCH_SWAP_XY)
+#define RV_TOUCH_SWAP 1
+#else
+#define RV_TOUCH_SWAP 0
+#endif
+#if defined(CONFIG_RV_TOUCH_MIRROR_X)
+#define RV_TOUCH_MX 1
+#else
+#define RV_TOUCH_MX 0
+#endif
+#if defined(CONFIG_RV_TOUCH_MIRROR_Y)
+#define RV_TOUCH_MY 1
+#else
+#define RV_TOUCH_MY 0
+#endif
+
+static bsp_init_status_t s_status;
+
 static volatile int s_applied = -1;
 static volatile int s_disp_mode = RV_DISPLAY_ALWAYS;
 static volatile uint64_t s_deadline_us; /* valido in RV_DISPLAY_TIMED */
 
-static void log_status(const bsp_init_status_t *st)
+static void report(const char *name, esp_err_t err)
 {
-    ESP_LOGI(TAG, "BSP: i2c=%s expander=%s display=%s touch=%s audio=%s rtc=%s imu=%s env=%s wifi=%s sd=%s",
-             esp_err_to_name(st->i2c), esp_err_to_name(st->expander), esp_err_to_name(st->display),
-             esp_err_to_name(st->touch), esp_err_to_name(st->audio), esp_err_to_name(st->rtc),
-             esp_err_to_name(st->imu), esp_err_to_name(st->environment), esp_err_to_name(st->wifi),
-             esp_err_to_name(st->sdcard));
+    if (err == ESP_OK) ESP_LOGI(TAG, "%s ready", name);
+    else ESP_LOGW(TAG, "%s unavailable: %s", name, esp_err_to_name(err));
 }
 
 /** Scan del bus I2C: serve al bring-up per verificare sensori/moduli esterni. */
@@ -50,23 +68,88 @@ static void i2c_scan(void)
     ESP_LOGI(TAG, "I2C scan: %s", used ? found : "nessun dispositivo");
 }
 
+static esp_lv_adapter_rotation_t display_rotation(void)
+{
+    switch (CONFIG_RV_DISPLAY_ROTATION) {
+    case 0: return ESP_LV_ADAPTER_ROTATE_0;
+    case 90: return ESP_LV_ADAPTER_ROTATE_90;
+    case 180: return ESP_LV_ADAPTER_ROTATE_180;
+    case 270: return ESP_LV_ADAPTER_ROTATE_270;
+    default: return ESP_LV_ADAPTER_ROTATE_90;
+    }
+}
+
+/**
+ * Inizializzazione hardware esplicita, nello stesso ordine del bsp_init() di
+ * Waveshare ma con la rotazione (landscape) configurabile. Non usiamo bsp_init()
+ * perché impone ROTATE_0 e non permette di scegliere l'orientamento.
+ */
 esp_err_t rv_board_init(void)
 {
-    esp_err_t err = bsp_init();
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "bsp_init fallita: %s", esp_err_to_name(err));
-        return err;
+    memset(&s_status, 0, sizeof(s_status));
+
+    s_status.i2c = bsp_i2c_init();
+    if (s_status.i2c != ESP_OK) return s_status.i2c;
+
+    s_status.expander = bsp_io_expander_init();
+    if (s_status.expander != ESP_OK) return s_status.expander;
+
+    s_status.power = bsp_display_brightness_init(); /* retroilluminazione spenta */
+    if (s_status.power != ESP_OK) return s_status.power;
+
+    esp_err_t nvs = nvs_flash_init();
+    if (nvs == ESP_ERR_NVS_NO_FREE_PAGES || nvs == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_LOGW(TAG, "NVS da rigenerare (%s)", esp_err_to_name(nvs));
+        ESP_RETURN_ON_ERROR(nvs_flash_erase(), TAG, "NVS erase");
+        nvs = nvs_flash_init();
     }
-    const bsp_init_status_t *st = bsp_get_init_status();
-    if (st) log_status(st);
-    if (st && st->display != ESP_OK) return st->display ? st->display : ESP_FAIL;
+    if (nvs != ESP_OK) return nvs;
+
+    s_status.sdcard = bsp_sdcard_mount(); /* prima del traffico SPI del display */
+    report("SD card", s_status.sdcard);
+
+    bsp_display_cfg_t disp_cfg = {
+        .lv_adapter_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG(),
+        .rotation = display_rotation(),
+        .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE,
+        .touch_flags = {
+            .swap_xy = RV_TOUCH_SWAP,
+            .mirror_x = RV_TOUCH_MX,
+            .mirror_y = RV_TOUCH_MY,
+        },
+    };
+    lv_display_t *disp = bsp_display_start_with_config(&disp_cfg);
+    s_status.display = disp ? ESP_OK : ESP_FAIL;
+    s_status.touch = bsp_touch_get_handle() ? ESP_OK : ESP_FAIL;
+    report("LCD/LVGL", s_status.display);
+    report("CST3530", s_status.touch);
+    if (s_status.display != ESP_OK || s_status.touch != ESP_OK) return ESP_FAIL;
+
+    s_status.button = bsp_user_button_init();
+    report("BOOT GPIO28", s_status.button);
+
+    s_status.audio = bsp_board_pa_set(false);
+    if (s_status.audio == ESP_OK) s_status.audio = bsp_audio_codec_speaker_init() ? ESP_OK : ESP_FAIL;
+    report("ES8311", s_status.audio);
+
+    s_status.rtc = bsp_rtc_init();
+    report("PCF85063A", s_status.rtc);
+    s_status.imu = bsp_imu_init();
+    report("QMI8658", s_status.imu);
+    s_status.environment = bsp_environment_init();
+    report("SHTC3", s_status.environment);
+    s_status.wifi = bsp_wifi_init();
+    report("Wi-Fi driver", s_status.wifi);
+
+    ESP_LOGI(TAG, "rotazione display %d, touch swap=%d mirror_x=%d mirror_y=%d", CONFIG_RV_DISPLAY_ROTATION,
+             RV_TOUCH_SWAP, RV_TOUCH_MX, RV_TOUCH_MY);
     i2c_scan();
     return ESP_OK;
 }
 
 const bsp_init_status_t *rv_board_status(void)
 {
-    return bsp_get_init_status();
+    return &s_status;
 }
 
 esp_err_t rv_board_brightness_set(int percent)

@@ -15,6 +15,10 @@ typedef struct {
     float humidity_pct;
     bool lux_valid;
     float lux;
+    /* Temperatura della die dell'IMU: serve a stimare l'autoriscaldamento
+     * della scheda e quindi a calibrare l'offset del SHTC3. */
+    bool imu_temp_valid;
+    float imu_temp_c;
 } rv_sensors_t;
 
 esp_err_t rv_sensors_init(void);

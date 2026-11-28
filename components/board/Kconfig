@@ -1,0 +1,27 @@
+menu "Radiosveglia — display e touch"
+
+    config RV_DISPLAY_ROTATION
+        int "Rotazione display (0, 90, 180, 270)"
+        range 0 270
+        default 90
+        help
+            Rotazione in senso orario del pannello ST7789. 90 = landscape con
+            i connettori a sinistra (320x240). Se l'immagine risulta capovolta
+            usare 270.
+
+    config RV_TOUCH_SWAP_XY
+        bool "Touch: scambia X/Y (necessario per landscape)"
+        default y
+
+    config RV_TOUCH_MIRROR_X
+        bool "Touch: specchia X"
+        default y
+
+    config RV_TOUCH_MIRROR_Y
+        bool "Touch: specchia Y"
+        default n
+        help
+            Se il tocco risulta sfasato rispetto al disegno, provare le
+            combinazioni di questi tre flag senza toccare il codice.
+
+endmenu

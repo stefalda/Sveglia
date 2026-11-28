@@ -73,6 +73,16 @@ static void sensors_task(void *arg)
             }
             xSemaphoreGive(s_lock);
             /* un primo campione può fallire subito dopo il boot: riprova senza aspettare 30 s */
+            if (err == ESP_OK) {
+                /* confronto con la die dell'IMU (stessa scheda, altro punto) */
+                bsp_imu_data_t imu;
+                if (bsp_imu_get_data(&imu) == ESP_OK) {
+                    xSemaphoreTake(s_lock, portMAX_DELAY);
+                    s_data.imu_temp_c = imu.temperature_c;
+                    s_data.imu_temp_valid = true;
+                    xSemaphoreGive(s_lock);
+                }
+            }
             if (err != ESP_OK && !env_failed_once) {
                 /* il primo campione dopo il boot può fallire: riprova entro 2 s, senza allarme */
                 ESP_LOGI(TAG, "primo campione SHTC3 non riuscito (%s): riprovo", esp_err_to_name(err));

@@ -1,0 +1,15 @@
+menu "Radiosveglia — rete"
+
+    config RV_PROVISION_SSID
+        string "SSID pre-caricato al primo avvio (vuoto = nessuno)"
+        default ""
+        help
+            Se in NVS non c'è ancora nessuna rete, il firmware salva questa SSID e
+            la password e si connette. Serve per il provisioning da build: il valore
+            vive in sdkconfig, che non è versionato.
+
+    config RV_PROVISION_PASS
+        string "Password pre-caricata al primo avvio"
+        default ""
+
+endmenu

@@ -1,6 +1,7 @@
 #include "rv_net.h"
 
 #include <inttypes.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "bsp/esp-bsp.h"
@@ -20,6 +21,7 @@ static const char *TAG = "rv_net";
 #define SNTP_SERVERS 2
 
 static volatile bool s_connected;
+static char s_ip_str[16];
 static volatile bool s_started;
 static volatile bool s_sntp_inited;
 static volatile bool s_sntp_task_running;
@@ -55,6 +57,32 @@ static void sntp_sync_task(void *arg)
     vTaskDelete(NULL);
 }
 
+/** Diagnostica: elenca gli AP visibili (solo dopo fallimenti ripetuti). */
+static void log_visible_aps(void)
+{
+    wifi_scan_config_t scan = {.show_hidden = true};
+    if (esp_wifi_scan_start(&scan, true) != ESP_OK) {
+        ESP_LOGW(TAG, "scan Wi-Fi non riuscita");
+        return;
+    }
+    uint16_t num = 0;
+    esp_wifi_scan_get_ap_num(&num);
+    if (num == 0) {
+        ESP_LOGW(TAG, "scan: nessun AP visibile");
+        return;
+    }
+    if (num > 16) num = 16;
+    wifi_ap_record_t *aps = calloc(num, sizeof(wifi_ap_record_t));
+    if (!aps) return;
+    if (esp_wifi_scan_get_ap_records(&num, aps) == ESP_OK) {
+        ESP_LOGW(TAG, "scan: %u AP visibili", num);
+        for (int i = 0; i < num; i++) {
+            ESP_LOGW(TAG, "  \"%s\" ch=%d rssi=%d auth=%d", aps[i].ssid, aps[i].primary, aps[i].rssi, aps[i].authmode);
+        }
+    }
+    free(aps);
+}
+
 static void retry_task(void *arg)
 {
     (void)arg;
@@ -63,7 +91,9 @@ static void retry_task(void *arg)
         if (s_connected) continue;
         vTaskDelay(pdMS_TO_TICKS(s_backoff_ms));
         if (!s_connected) {
+            static int failures;
             ESP_LOGI(TAG, "riconnessione Wi-Fi (backoff %" PRIu32 " ms)", s_backoff_ms);
+            if (++failures == 3) log_visible_aps();
             esp_err_t err = esp_wifi_connect();
             if (err != ESP_OK && err != ESP_ERR_WIFI_CONN) {
                 ESP_LOGW(TAG, "esp_wifi_connect: %s", esp_err_to_name(err));
@@ -88,6 +118,7 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
     case WIFI_EVENT_STA_DISCONNECTED: {
         const wifi_event_sta_disconnected_t *ev = (const wifi_event_sta_disconnected_t *)data;
         s_connected = false;
+        s_ip_str[0] = '\0';
         ESP_LOGW(TAG, "disconnesso (reason %d)", ev ? ev->reason : -1);
         if (s_retry_task) xTaskNotifyGive(s_retry_task);
         break;
@@ -106,6 +137,7 @@ static void on_ip_event(void *arg, esp_event_base_t base, int32_t id, void *data
     const ip_event_got_ip_t *ev = (const ip_event_got_ip_t *)data;
     if (ev) {
         ESP_LOGI(TAG, "IP ottenuto: " IPSTR, IP2STR(&ev->ip_info.ip));
+        snprintf(s_ip_str, sizeof(s_ip_str), IPSTR, IP2STR(&ev->ip_info.ip));
     }
     s_connected = true;
     s_backoff_ms = RETRY_MIN_MS;
@@ -117,9 +149,24 @@ static void on_ip_event(void *arg, esp_event_base_t base, int32_t id, void *data
     }
 }
 
+/** Provisioning da build: usato solo se in NVS non c'è ancora una rete. */
+static void maybe_provision(void)
+{
+    const char *ssid = CONFIG_RV_PROVISION_SSID;
+    if (!ssid || ssid[0] == '\0') return;
+    if (rv_settings_ptr()->wifi_ssid[0] != '\0') return;
+
+    rv_settings_t st;
+    rv_settings_get(&st);
+    strlcpy(st.wifi_ssid, ssid, sizeof(st.wifi_ssid));
+    strlcpy(st.wifi_pass, CONFIG_RV_PROVISION_PASS, sizeof(st.wifi_pass));
+    if (rv_settings_save(&st) == ESP_OK) ESP_LOGI(TAG, "credenziali Wi-Fi pre-caricate da build (SSID \"%s\")", ssid);
+}
+
 esp_err_t rv_net_init(void)
 {
     if (s_started) return ESP_OK;
+    maybe_provision();
 
     if (xTaskCreate(retry_task, "rv_net", 3072, NULL, 3, &s_retry_task) != pdPASS) return ESP_ERR_NO_MEM;
 
@@ -171,6 +218,54 @@ esp_err_t rv_net_set_credentials(const char *ssid, const char *pass)
     (void)esp_wifi_disconnect();
     (void)esp_wifi_connect();
     return ESP_OK;
+}
+
+int rv_net_scan(rv_net_ap_t *out, int max)
+{
+    if (!out || max <= 0) return 0;
+    wifi_scan_config_t scan = {.show_hidden = true};
+    esp_err_t err = esp_wifi_scan_start(&scan, true);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "scan fallita: %s", esp_err_to_name(err));
+        return 0;
+    }
+    uint16_t num = 0;
+    esp_wifi_scan_get_ap_num(&num);
+    if (num == 0) return 0;
+    if (num > RV_NET_SCAN_MAX) num = RV_NET_SCAN_MAX;
+    wifi_ap_record_t *aps = calloc(num, sizeof(wifi_ap_record_t));
+    if (!aps) return 0;
+    int written = 0;
+    if (esp_wifi_scan_get_ap_records(&num, aps) == ESP_OK) {
+        for (int i = 0; i < num && written < max; i++) {
+            if (aps[i].ssid[0] == '\0') continue; /* reti nascoste senza nome */
+            strlcpy(out[written].ssid, (const char *)aps[i].ssid, sizeof(out[written].ssid));
+            out[written].rssi = aps[i].rssi;
+            out[written].channel = aps[i].primary;
+            out[written].authmode = (uint8_t)aps[i].authmode;
+            written++;
+        }
+    }
+    free(aps);
+    return written;
+}
+
+const char *rv_net_ip_str(void)
+{
+    return s_ip_str;
+}
+
+bool rv_net_has_credentials(void)
+{
+    return rv_settings_ptr()->wifi_ssid[0] != '\0';
+}
+
+esp_err_t rv_net_reconnect(void)
+{
+    if (!s_started) return rv_net_init();
+    s_backoff_ms = RETRY_MIN_MS;
+    (void)esp_wifi_disconnect();
+    return esp_wifi_connect();
 }
 
 bool rv_net_connected(void)

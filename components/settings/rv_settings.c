@@ -31,6 +31,23 @@ typedef struct {
     uint16_t presence_timeout_s;
 } rv_settings_v1_t;
 
+/* Layout v2 (fascia notte per giorno, senza offset temperatura). */
+typedef struct {
+    uint32_t schema_version;
+    char tz[RV_TZ_LEN];
+    char wifi_ssid[RV_SSID_LEN + 1];
+    char wifi_pass[RV_PASS_LEN + 1];
+    uint8_t bright_day;
+    uint8_t bright_night;
+    uint16_t night_start_min[RV_NIGHT_DAYS];
+    uint16_t night_end_min[RV_NIGHT_DAYS];
+    bool auto_brightness;
+    uint8_t volume;
+    uint8_t snooze_minutes;
+    bool presence_enabled;
+    uint16_t presence_timeout_s;
+} rv_settings_v2_t;
+
 static rv_settings_t s_cfg;
 static SemaphoreHandle_t s_lock;
 static rv_settings_listener_t s_listener;
@@ -51,6 +68,7 @@ static void settings_defaults(rv_settings_t *s)
     s->auto_brightness = false;
     s->presence_enabled = false;
     s->presence_timeout_s = RV_DEFAULT_PRESENCE_TIMEOUT_S;
+    s->temp_offset_dc = 0;
 }
 
 static uint8_t clamp_u8(int v, int lo, int hi)
@@ -81,6 +99,7 @@ esp_err_t rv_settings_validate(const rv_settings_t *s)
     if (s->volume > 100) return ESP_ERR_INVALID_ARG;
     if (s->snooze_minutes < 1 || s->snooze_minutes > 30) return ESP_ERR_INVALID_ARG;
     if (s->presence_timeout_s < 10 || s->presence_timeout_s > 3600) return ESP_ERR_INVALID_ARG;
+    if (s->temp_offset_dc < -50 || s->temp_offset_dc > 50) return ESP_ERR_INVALID_ARG;
     if (s->wifi_ssid[RV_SSID_LEN] != '\0') return ESP_ERR_INVALID_ARG;
     if (s->wifi_pass[RV_PASS_LEN] != '\0') return ESP_ERR_INVALID_ARG;
     return ESP_OK;
@@ -102,6 +121,8 @@ static void settings_sanitize(rv_settings_t *s)
     s->volume = clamp_u8(s->volume, 0, 100);
     s->snooze_minutes = clamp_u8(s->snooze_minutes, 1, 30);
     s->presence_timeout_s = clamp_u16(s->presence_timeout_s, 10, 3600);
+    if (s->temp_offset_dc < -50) s->temp_offset_dc = -50;
+    if (s->temp_offset_dc > 50) s->temp_offset_dc = 50;
 }
 
 /* Migrazione v1 -> v2: la fascia notte scalare diventa per-giorno. */
@@ -117,6 +138,27 @@ static void migrate_from_v1(const rv_settings_v1_t *old, rv_settings_t *out)
     for (int i = 0; i < RV_NIGHT_DAYS; i++) {
         out->night_start_min[i] = old->night_start_min;
         out->night_end_min[i] = old->night_end_min;
+    }
+    out->auto_brightness = old->auto_brightness;
+    out->volume = old->volume;
+    out->snooze_minutes = old->snooze_minutes;
+    out->presence_enabled = old->presence_enabled;
+    out->presence_timeout_s = old->presence_timeout_s;
+    settings_sanitize(out);
+}
+
+/* Migrazione v2 -> v3: aggiunge l'offset temperatura (default 0). */
+static void migrate_from_v2(const rv_settings_v2_t *old, rv_settings_t *out)
+{
+    settings_defaults(out);
+    memcpy(out->tz, old->tz, sizeof(out->tz));
+    memcpy(out->wifi_ssid, old->wifi_ssid, sizeof(out->wifi_ssid));
+    memcpy(out->wifi_pass, old->wifi_pass, sizeof(out->wifi_pass));
+    out->bright_day = old->bright_day;
+    out->bright_night = old->bright_night;
+    for (int i = 0; i < RV_NIGHT_DAYS; i++) {
+        out->night_start_min[i] = old->night_start_min[i];
+        out->night_end_min[i] = old->night_end_min[i];
     }
     out->auto_brightness = old->auto_brightness;
     out->volume = old->volume;
@@ -147,6 +189,15 @@ static esp_err_t settings_load_from_nvs(rv_settings_t *out)
     if (version == RV_SCHEMA_VERSION) {
         if (len != sizeof(rv_settings_t)) return ESP_ERR_INVALID_SIZE;
         memcpy(out, raw, sizeof(*out));
+        return ESP_OK;
+    }
+    if (version == 2) {
+        if (len != sizeof(rv_settings_v2_t)) return ESP_ERR_INVALID_SIZE;
+        rv_settings_v2_t old;
+        memcpy(&old, raw, sizeof(old));
+        ESP_LOGI(TAG, "migrazione impostazioni v2 -> v%d", RV_SCHEMA_VERSION);
+        migrate_from_v2(&old, out);
+        (void)rv_settings_save(out);
         return ESP_OK;
     }
     if (version == 1) {

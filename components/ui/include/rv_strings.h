@@ -39,6 +39,23 @@ typedef struct {
     const char *all_days;      /* "Tutti" */
     const char *from;          /* "Inizio" */
     const char *to;            /* "Fine" */
+    const char *wifi;
+    const char *night_short;   /* etichetta pulsante */
+    const char *audio_test;
+    const char *sensors;
+    const char *ssid;
+    const char *password;
+    const char *ssid_missing;
+    const char *connecting;
+    const char *connected;
+    const char *temp_offset;
+    const char *temp_hint;
+    const char *rtc_ok;
+    const char *rtc_missing;
+    const char *scan;
+    const char *scanning;
+    const char *no_networks;
+    const char *networks;
     const char *weekday_short[7]; /* lun ... dom */
     const char *weekday_long[7];
     const char *month_short[12];

@@ -310,7 +310,7 @@ esp_err_t bsp_display_new(const bsp_display_config_t *config, esp_lcd_panel_hand
 /**************************************************************************************************
  * CST3530 touch / LVGL adapter porting
  **************************************************************************************************/
-static esp_err_t touch_init(const bsp_display_cfg_t *cfg)
+static esp_err_t touch_init(const bsp_display_cfg_t *cfg, int hor_res, int ver_res)
 {
     if (tp) return ESP_OK;
     esp_io_expander_handle_t expander = bsp_get_io_expander_handle();
@@ -323,7 +323,7 @@ static esp_err_t touch_init(const bsp_display_cfg_t *cfg)
     io.scl_speed_hz = BSP_I2C_FREQ_HZ;
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_i2c(i2c_handle, &io, &touch_io), TAG, "Touch IO");
     const esp_lcd_touch_config_t config = {
-        .x_max = BSP_LCD_H_RES, .y_max = BSP_LCD_V_RES,
+        .x_max = hor_res, .y_max = ver_res,
         .rst_gpio_num = BSP_TOUCH_RST, .int_gpio_num = BSP_TOUCH_INT,
         .levels = {.reset = 0, .interrupt = 0},
         .flags = {.swap_xy = cfg->touch_flags.swap_xy, .mirror_x = cfg->touch_flags.mirror_x, .mirror_y = cfg->touch_flags.mirror_y},
@@ -347,11 +347,25 @@ lv_display_t *bsp_display_start_with_config(const bsp_display_cfg_t *cfg)
     if (!cfg || esp_lv_adapter_init(&cfg->lv_adapter_cfg) != ESP_OK) return NULL;
     bsp_display_config_t lcd = {0};
     if (bsp_display_new(&lcd, &panel_handle, &io_handle) != ESP_OK) goto failed;
+
+    /* PATCH LOCALE (vedi docs/VENDORED.md): per i pannelli SPI l'adapter non applica
+     * la rotazione ("SPI rotation is not handled by adapter"), quindi 90/270 vengono
+     * realizzati ruotando il pannello con swap_xy + mirror e scambiando hor/ver. */
+    const bool landscape = (cfg->rotation == ESP_LV_ADAPTER_ROTATE_90 || cfg->rotation == ESP_LV_ADAPTER_ROTATE_270);
+    if (landscape) {
+        const bool clockwise = (cfg->rotation == ESP_LV_ADAPTER_ROTATE_90);
+        ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel_handle, true));
+        ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel_handle, !clockwise, clockwise));
+    }
+    const int hor_res = landscape ? BSP_LCD_V_RES : BSP_LCD_H_RES;
+    const int ver_res = landscape ? BSP_LCD_H_RES : BSP_LCD_V_RES;
+
     const esp_lv_adapter_display_config_t display = {
         .panel = panel_handle, .panel_io = io_handle,
         .profile = {
-            .interface = ESP_LV_ADAPTER_PANEL_IF_OTHER, .rotation = cfg->rotation,
-            .hor_res = BSP_LCD_H_RES, .ver_res = BSP_LCD_V_RES,
+            .interface = ESP_LV_ADAPTER_PANEL_IF_OTHER,
+            .rotation = landscape ? ESP_LV_ADAPTER_ROTATE_0 : cfg->rotation,
+            .hor_res = hor_res, .ver_res = ver_res,
             .buffer_height = 20, .use_psram = false,
             .enable_ppa_accel = false, .require_double_buffer = true,
         },
@@ -359,11 +373,11 @@ lv_display_t *bsp_display_start_with_config(const bsp_display_cfg_t *cfg)
     };
     disp_drv = esp_lv_adapter_register_display(&display);
     if (!disp_drv) goto failed;
-    if (touch_init(cfg) != ESP_OK) goto failed;
+    if (touch_init(cfg, hor_res, ver_res) != ESP_OK) goto failed;
     const esp_lv_adapter_touch_config_t touch = ESP_LV_ADAPTER_TOUCH_DEFAULT_CONFIG(disp_drv, tp);
     disp_indev = esp_lv_adapter_register_touch(&touch);
     if (!disp_indev || esp_lv_adapter_start() != ESP_OK) goto failed;
-    ESP_LOGI(TAG, "ST7789 240x320; CST3530; LVGL adapter; 2 x 9600-byte internal DMA buffers");
+    ESP_LOGI(TAG, "ST7789 %dx%d (%s); CST3530; LVGL adapter", hor_res, ver_res, landscape ? "landscape" : "portrait");
     return disp_drv;
 failed:
     // Do not expose a partially registered display as a successful retry.

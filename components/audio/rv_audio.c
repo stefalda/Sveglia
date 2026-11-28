@@ -47,6 +47,7 @@ static uint32_t s_frames;
 static void output_close(void)
 {
     if (!s_output_open) return;
+    ESP_LOGI(TAG, "uscita chiusa (PA off)");
     (void)bsp_board_pa_set(false);
     (void)esp_codec_dev_close(s_codec);
     s_output_open = false;
@@ -70,6 +71,8 @@ static esp_err_t output_open(void)
     (void)esp_codec_dev_set_out_vol(s_codec, RV_AUDIO_CODEC_VOLUME);
     (void)esp_codec_dev_set_out_mute(s_codec, false);
     esp_err_t err = bsp_board_pa_set(true);
+    ESP_LOGI(TAG, "uscita aperta: %d Hz, %d ch, vol codec %d, PA %s", RV_AUDIO_RATE, RV_AUDIO_CHANNELS,
+             RV_AUDIO_CODEC_VOLUME, err == ESP_OK ? "ON (EXIO3)" : "OFF");
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "PA enable fallito: %s", esp_err_to_name(err));
         (void)esp_codec_dev_close(s_codec);

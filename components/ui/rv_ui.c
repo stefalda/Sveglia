@@ -825,7 +825,9 @@ static void build_wifi(void)
     s_kb = lv_keyboard_create(s_scr_wifi);
     lv_obj_set_size(s_kb, SCR_W, 104);
     lv_obj_align(s_kb, LV_ALIGN_BOTTOM_MID, 0, 0);
-    lv_obj_set_style_text_font(s_kb, &rv_font_14, LV_PART_ITEMS);
+    /* NON impostare un font custom sui tasti: le icone della tastiera sono
+     * simboli LVGL (0xF3xx) presenti solo nel font di default Montserrat. */
+    lv_obj_set_style_text_font(s_ta_ssid, &rv_font_16, 0);
     lv_keyboard_set_textarea(s_kb, s_ta_ssid);
     lv_obj_add_event_cb(s_kb, on_wifi_submit, LV_EVENT_READY, NULL);
     lv_obj_add_event_cb(s_kb, on_wifi_submit, LV_EVENT_CANCEL, NULL);

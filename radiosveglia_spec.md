@@ -1,0 +1,512 @@
+# Radiosveglia DIY — Specifica di progetto e piano di sviluppo
+
+**Documento per coding agent**  
+**Stato:** specifica iniziale per MVP, aggiornata con la documentazione Waveshare consultata il 27/11/2026  
+**Piattaforma hardware di riferimento:** Waveshare ESP32-C5-Touch-LCD-2.8  
+**Firmware:** ESP-IDF + LVGL 9  
+**Lingua UI:** italiano (predisporre stringhe centralizzate per futura localizzazione)
+
+> La documentazione ufficiale conferma display 2,8" ST7789 240×320, touch CST3530, RTC PCF85063A, sensore ambientale SHTC3, codec ES8311, amplificatore NS4150B, microfono e speaker. Restano da verificare sulla revisione acquistata i dettagli dei connettori di espansione, i pin realmente liberi e la compatibilità elettrica dei moduli esterni. Consultare sempre wiki e schematico prima di cablare.
+
+---
+
+## 1. Obiettivo
+
+Realizzare una radiosveglia da comodino fai-da-te, autonoma e affidabile, con interfaccia touch minimale, orologio sempre leggibile, sveglie configurabili, audio integrato o collegato alla scheda, sensori ambientali e gestione intelligente del display.
+
+Il prodotto deve privilegiare:
+
+- leggibilità a distanza e di notte;
+- funzionamento affidabile come sveglia anche in assenza di Wi-Fi;
+- interazione semplice, senza dipendere da smartphone o cloud;
+- consumo e luminosità ridotti durante la notte;
+- architettura firmware modulare, testabile ed estendibile.
+
+Non è un progetto di smart speaker general purpose. Radio Internet, meteo e integrazioni domotiche sono evoluzioni successive, non requisiti per il primo rilascio.
+
+## 2. Piattaforma hardware
+
+### 2.1 Scheda principale
+
+Waveshare **ESP32-C5-Touch-LCD-2.8** è la piattaforma scelta.
+
+Caratteristiche confermate dalla documentazione Waveshare:
+
+- ESP32-C5-WROOM-1, RISC-V fino a 240 MHz;
+- 32 MB Flash e 8 MB PSRAM (modulo N32R8 indicato nello schematico/repository);
+- display IPS 2,8", 240×320, controller ST7789, SPI;
+- touch capacitivo CST3530 su I²C;
+- RTC PCF85063A;
+- sensore temperatura/umidità SHTC3 integrato;
+- codec audio ES8311, amplificatore NS4150B, microfono integrato e connettore speaker;
+- slot TF/microSD;
+- IMU QMI8658;
+- coprocessore/IO expander CH32V003 per reset periferiche, controllo amplificatore e PWM retroilluminazione;
+- Wi-Fi dual band 2,4/5 GHz, Bluetooth LE e IEEE 802.15.4;
+- connettore USB-C per alimentazione, programmazione e debug;
+- connettore batteria Li-ion 3,7 V opzionale e circuito di ricarica.
+
+Il display è più piccolo rispetto alla precedente ipotesi da 3,5": l'interfaccia deve quindi essere progettata esplicitamente per 240×320 e non semplicemente ridimensionata da un layout più grande.
+
+L'agent deve comunque produrre `docs/HARDWARE.md` e verificare sulla revisione acquistata:
+
+- pinout dei connettori di espansione e GPIO effettivamente liberi;
+- dettagli di gestione del CH32V003 e libreria/driver BSP;
+- gestione RTC e batteria tampone RTC;
+- percorso I²S completo, speaker incluso e controllo amplificatore;
+- controllo retroilluminazione via CH32V003;
+- eventuali differenze tra SKU/revisioni;
+- alimentazione e assorbimento durante audio e massima luminosità.
+
+**Vincolo:** non riutilizzare il pinout della precedente scheda ESP32-S3. La scheda C5 ha periferiche e assegnazioni differenti.
+
+### 2.2 Periferiche esterne previste
+
+| Componente | Scopo | Stato |
+|---|---|---|
+| HLK-LD2410C | Rilevamento presenza anche da fermo | Opzionale, da collegare a UART libera |
+| BH1750 | Luminosità ambientale | Opzionale, I²C |
+| Speaker 8 Ω / 2 W | Suoneria e audio sveglia | La confezione Waveshare dichiara uno speaker compatibile incluso; verificare la confezione acquistata |
+| SHT40 | Temperatura e umidità | Non necessario nell'MVP: la scheda integra già SHTC3 |
+| RTC esterno | Backup/precisione orologio | Non necessario inizialmente: PCF85063A è integrato; valutare batteria RTC |
+
+Il BH1750 è raccomandato per regolare la luminosità in base alla luce reale della stanza. La presenza radar non sostituisce il sensore di luminosità.
+
+Il sensore SHTC3 integrato è sufficiente per l'MVP; non aggiungere SHT40 salvo motivazione tecnica misurabile.
+
+Per il radar, usare il connettore UART/expansion effettivamente disponibile dopo aver verificato schematico e pin condivisi. Non assumere che GPIO11/12 siano liberi: sono indicati come UART0 e possono essere utilizzati per debug/seriale.
+
+### 2.3 Alimentazione
+
+- Alimentazione primaria tramite USB-C secondo i limiti dichiarati dalla scheda.
+- Dimensionare l'alimentatore considerando display, retroilluminazione, radar e audio.
+- La scheda prevede batteria Li-ion 3,7 V opzionale con gestione di carica; la batteria resta esclusa dall'MVP salvo diversa decisione esplicita.
+- In caso di perdita di alimentazione, al riavvio il firmware deve recuperare configurazione e sveglie da memoria non volatile.
+- La persistenza dell'ora durante un blackout dipende dalla presenza di RTC con backup o da una nuova sincronizzazione NTP: documentare il comportamento effettivo.
+
+## 3. Requisiti funzionali MVP
+
+### 3.1 Orologio
+
+- Visualizzazione dell'ora in formato 24 ore.
+- Visualizzazione di giorno della settimana e data.
+- Ora locale con fuso orario configurabile; default `Europe/Rome`.
+- Sincronizzazione NTP quando il Wi-Fi è disponibile.
+- Gestione corretta dell'ora legale tramite database timezone, non offset UTC fisso.
+- Indicazione discreta dello stato di sincronizzazione.
+- L'orologio deve continuare a funzionare senza connessione Internet, usando RTC o timekeeping locale disponibile.
+- Dopo il boot, se l'ora non è attendibile, indicarlo chiaramente e tentare la sincronizzazione.
+
+### 3.2 Sveglie
+
+Supportare più sveglie indipendenti. Ogni sveglia contiene:
+
+- identificativo stabile;
+- ora e minuti;
+- giorni di ripetizione (lun-dom);
+- abilitata/disabilitata;
+- volume;
+- suoneria selezionata (MVP: set limitato di toni locali);
+- durata snooze configurabile, default 5 minuti.
+
+Funzioni:
+
+- creare, modificare ed eliminare sveglie;
+- abilitare/disabilitare una sveglia;
+- ripetizione per giorni selezionati;
+- gestione corretta del passaggio di giorno e ora legale;
+- attivazione anche senza Wi-Fi;
+- pulsanti touch **Snooze** e **Stop** ben distinguibili;
+- nessuna sveglia duplicata dopo riavvio o cambio orario;
+- persistenza delle impostazioni in NVS.
+
+**Comportamento audio:**
+
+- avvio a volume basso;
+- incremento graduale fino al volume impostato;
+- limite massimo configurabile;
+- Snooze interrompe l'audio e pianifica la riattivazione;
+- Stop termina l'occorrenza corrente senza disabilitare le ripetizioni future;
+- se una nuova sveglia scatta mentre una precedente è attiva o in snooze, applicare una policy deterministica e documentata. Default proposto: non sovrapporre audio; mantenere la sveglia attiva e registrare/accodare la seconda occorrenza solo se ancora valida.
+
+L'audio deve essere implementato solo dopo aver verificato il percorso hardware. Se la scheda non dispone di una catena audio adatta, prevedere un modulo esterno I²S/DAC + amplificatore.
+
+### 3.3 Display e luminosità
+
+- Schermata orologio come schermata principale.
+- Luminosità regolabile dall'utente.
+- Modalità notturna con luminosità molto bassa, target iniziale 1–5% (da calibrare sul pannello).
+- Fascia oraria notturna configurabile, default indicativo 22:30–07:00.
+- Regolazione automatica in base al BH1750, se installato.
+- Rampa di variazione della luminosità per evitare cambi bruschi.
+- Evitare che la retroilluminazione venga spenta completamente se ciò rende impossibile riattivare il pannello via touch/radar.
+- Persistenza delle preferenze.
+
+### 3.4 Presenza e rumore
+
+**Presenza radar LD2410C:**
+
+- lettura tramite UART;
+- stato presenza/assenza;
+- configurazione soglie e timeout, se supportata;
+- risveglio/illuminazione display quando viene rilevata presenza;
+- ritorno alla luminosità di riposo dopo un timeout configurabile.
+
+**Rumore:**
+
+- requisito desiderato, ma subordinato alla disponibilità di un microfono compatibile.
+- Se la scheda non integra un microfono, non aggiungerlo obbligatoriamente all'MVP: documentare il modulo necessario e predisporre un'interfaccia astratta.
+- Non registrare né memorizzare audio. Per il semplice trigger usare eventualmente un livello RMS/energia audio locale, senza streaming o salvataggio.
+- Prevedere soglia, isteresi e cooldown per evitare falsi trigger.
+
+### 3.5 Sensori ambientali
+
+Usare il sensore SHTC3 integrato:
+
+- leggere temperatura e umidità a intervalli regolari;
+- mostrare i valori nella schermata principale;
+- gestire errori e valori non validi senza bloccare UI o scheduler.
+
+Se installato BH1750:
+
+- misurare illuminamento;
+- filtrare le letture;
+- evitare oscillazioni della retroilluminazione con isteresi e smoothing.
+
+### 3.6 Wi-Fi e configurazione
+
+- Configurazione Wi-Fi iniziale tramite procedura semplice documentata.
+- Connessione automatica alle reti salvate.
+- Riconnessione con backoff.
+- NTP solo quando disponibile.
+- Il dispositivo deve restare utilizzabile senza rete.
+- Non introdurre account, cloud o app mobile nell'MVP.
+
+## 4. UX e interfaccia
+
+### 4.1 Principi
+
+- UI minimale, leggibile da alcuni metri.
+- Ora come elemento dominante.
+- Pochi elementi contemporanei.
+- Touch target ampi, adatti all'uso al buio.
+- Tema scuro come default.
+- Animazioni limitate e non distraenti.
+- Nessuna schermata deve bloccare il task della sveglia.
+
+### 4.2 Schermate MVP
+
+1. **Home**
+   - ora grande;
+   - giorno e data;
+   - temperatura/umidità se disponibili;
+   - prossima sveglia e stato attiva/non attiva;
+   - indicatore Wi-Fi discreto;
+   - accesso alle sveglie e alle impostazioni.
+
+2. **Elenco sveglie**
+   - elenco delle sveglie;
+   - stato abilitato;
+   - orario e giorni;
+   - aggiungi/modifica/elimina.
+
+3. **Modifica sveglia**
+   - selezione ora;
+   - selezione giorni;
+   - attiva/disattiva;
+   - volume e snooze;
+   - suoneria.
+
+4. **Sveglia attiva**
+   - orario;
+   - Snooze;
+   - Stop;
+   - feedback visivo chiaro.
+
+5. **Impostazioni**
+   - Wi-Fi;
+   - ora/fuso orario;
+   - luminosità e modalità notturna;
+   - timeout presenza;
+   - volume;
+   - informazioni dispositivo e stato sensori.
+
+## 5. Architettura firmware
+
+### 5.1 Stack
+
+- ESP-IDF nativo, non Arduino come framework principale.
+- LVGL per UI, usando una versione compatibile con gli esempi e i driver Waveshare.
+- Driver ufficiali del produttore ove disponibili e mantenuti.
+- NVS per configurazione e sveglie.
+- FreeRTOS task/event group/queue per separare i sottosistemi.
+- CMake e componenti ESP-IDF.
+
+L'agent deve scegliere versioni precise e fissarle nel progetto. Evitare dipendenze `latest` non riproducibili.
+
+### 5.2 Moduli logici
+
+```text
+main/
+components/
+  board/
+  display/
+  touch/
+  audio/
+  clock/
+  alarm/
+  presence/
+  sensors/
+  network/
+  settings/
+  ui/
+```
+
+Responsabilità:
+
+- `board`: inizializzazione hardware e configurazione pin centralizzata.
+- `display` / `touch`: driver e astrazione pannello.
+- `audio`: riproduzione toni, volume, rampa e stop.
+- `clock`: ora locale, timezone, NTP, RTC.
+- `alarm`: scheduler, ricorrenze, snooze e stato allarme.
+- `presence`: LD2410C e, se presente, trigger rumore.
+- `sensors`: SHT40 e BH1750.
+- `network`: Wi-Fi e sincronizzazione.
+- `settings`: modello configurazione, validazione, persistenza NVS.
+- `ui`: schermate LVGL e navigazione.
+
+### 5.3 Regole architetturali
+
+- Lo scheduler della sveglia non deve dipendere da LVGL.
+- I driver hardware non devono contenere logica di presentazione.
+- La UI comunica con i servizi tramite API/eventi, non accede direttamente ai registri o ai driver.
+- Evitare accessi concorrenti non protetti a LVGL: un solo task proprietario della UI.
+- Le operazioni lente (Wi-Fi, NTP, I²C/UART, storage) non devono bloccare il rendering.
+- Ogni periferica opzionale deve poter essere disabilitata a compile-time o runtime.
+- Gestire errori e timeout dei sensori senza crash o reboot continui.
+- Log seriale con livelli configurabili; non stampare dati inutili ad alta frequenza.
+
+## 6. Modello dati
+
+Esempio concettuale, da adattare a NVS:
+
+```c
+typedef struct {
+    uint32_t id;
+    uint8_t hour;
+    uint8_t minute;
+    uint8_t weekday_mask;  // bit 0..6: lunedì..domenica
+    bool enabled;
+    uint8_t volume;        // intervallo definito dal driver audio
+    uint8_t tone_id;
+    uint8_t snooze_minutes;
+} alarm_config_t;
+```
+
+Configurazione generale:
+
+- timezone;
+- formato ora;
+- luminosità giorno;
+- luminosità notte;
+- inizio/fine modalità notte;
+- modalità luminosità automatica;
+- timeout presenza;
+- soglia rumore, se supportata;
+- impostazioni Wi-Fi;
+- versione schema configurazione.
+
+Prevedere `schema_version` e migrazione dei dati per futuri aggiornamenti firmware. Validare sempre i dati caricati da NVS e ripristinare default sicuri in caso di corruzione.
+
+## 7. Roadmap di sviluppo
+
+### Fase 0 — Ricognizione hardware (obbligatoria)
+
+Deliverable: `docs/HARDWARE.md`.
+
+- Consultare documentazione ufficiale della ESP32-C5-Touch-LCD-2.8.
+- Recuperare schematico, pinout, esempi e driver.
+- Verificare versione ESP-IDF supportata.
+- Compilare e avviare un esempio ufficiale display + touch.
+- Verificare retroilluminazione e controllo luminosità.
+- Identificare percorso audio reale.
+- Verificare pin liberi per UART radar e I²C sensori.
+- Evidenziare periferiche che richiedono moduli esterni.
+
+**Gate:** non iniziare l'integrazione dei sensori/audio finché pin e compatibilità non sono documentati.
+
+### Fase 1 — Scheletro firmware e UI
+
+- Creare progetto ESP-IDF riproducibile.
+- Inizializzare display e touch.
+- Implementare Home statica con ora simulata.
+- Implementare navigazione e tema.
+- Configurare logging e gestione errori.
+
+**Accettazione:** build pulita, flash e UI stabile; touch funzionante; nessun blocco durante uso prolungato.
+
+### Fase 2 — Orologio e persistenza
+
+- Implementare clock service.
+- Integrare RTC se presente o modulo esterno.
+- Integrare NTP e timezone `Europe/Rome`.
+- Implementare NVS e schema versionato.
+
+**Accettazione:** ora corretta dopo sincronizzazione; funzionamento offline secondo le capacità RTC; configurazione conservata dopo reboot.
+
+### Fase 3 — Sveglie e audio
+
+- Implementare modello sveglie e scheduler.
+- Implementare CRUD UI.
+- Implementare suonerie locali e controllo volume.
+- Implementare rampa, Snooze e Stop.
+- Testare ricorrenze e cambio ora.
+
+**Accettazione:** sveglia attivata all'orario previsto anche con Wi-Fi disconnesso e UI non in primo piano; Snooze e Stop affidabili; nessuna doppia attivazione.
+
+### Fase 4 — Sensori e display adattivo
+
+- Integrare LD2410C.
+- Integrare il sensore SHTC3 onboard e BH1750 se installato.
+- Implementare modalità notte e luminosità adattiva.
+- Implementare timeout presenza.
+- Aggiungere trigger rumore solo se il microfono è disponibile.
+
+**Accettazione:** sensori non disponibili non impediscono il boot; display reagisce alla presenza; luminosità stabile senza sfarfallio.
+
+### Fase 5 — Stabilizzazione MVP
+
+- Test soak di almeno 48 ore.
+- Test reboot e perdita Wi-Fi.
+- Test perdita e ripristino alimentazione.
+- Test sveglie con passaggio mezzanotte e cambio ora legale.
+- Verifica consumi e temperatura.
+- Documentazione installazione, cablaggio e aggiornamento firmware.
+
+**Accettazione MVP:** tutte le funzioni obbligatorie sono operative; nessun crash nei test; sveglia affidabile offline.
+
+## 8. Funzionalità successive (fuori MVP)
+
+### V1.1 — Meteo
+
+- Previsioni tramite API online.
+- Temperatura esterna, condizioni e icone.
+- Cache dell'ultimo aggiornamento valido.
+- Gestione assenza rete e credenziali API.
+
+### V1.2 — Radio Internet
+
+- Riproduzione stream HTTP/HTTPS compatibili con le risorse hardware.
+- Elenco stazioni configurabile.
+- Buffering e riconnessione.
+- Selezione stazione come sorgente della sveglia.
+- Verificare RAM, codec e capacità di decodifica prima di promettere formati specifici.
+
+### V1.3 — Bluetooth
+
+- Valutare profili supportati dal SoC e dallo stack ESP-IDF.
+- Eventuale ricezione audio Bluetooth.
+- Non assumere che Bluetooth audio sia disponibile solo perché il SoC supporta Bluetooth.
+
+### V2.0 — Configurazione remota e domotica
+
+- Interfaccia web locale o API LAN.
+- Configurazione sveglie e impostazioni da browser.
+- Integrazione Home Assistant/MQTT, se utile.
+- Aggiornamento OTA con rollback e verifica immagine.
+
+## 9. Requisiti non funzionali
+
+- **Affidabilità:** la funzione sveglia è prioritaria rispetto a UI, rete e sensori.
+- **Offline-first:** sveglie e orologio devono funzionare senza Internet, nei limiti del mantenimento dell'ora hardware.
+- **Recupero:** reboot non deve cancellare sveglie o configurazioni.
+- **Sicurezza:** niente credenziali Wi-Fi nei log; nessun servizio remoto esposto nell'MVP.
+- **Manutenibilità:** moduli separati, pinout centralizzato, versioni dipendenze fissate.
+- **Prestazioni:** UI fluida senza sottrarre risorse allo scheduler e all'audio.
+- **Osservabilità:** log diagnostici chiari per stato clock, Wi-Fi, allarmi e sensori.
+
+## 10. Strategia di test
+
+Prevedere test unitari host-side dove possibile per:
+
+- calcolo prossima occorrenza;
+- maschera giorni settimana;
+- ricorrenze;
+- Snooze;
+- cambio giorno e ora legale;
+- validazione configurazione e migrazione schema.
+
+Test su hardware:
+
+- touch in tutte le aree;
+- luminosità minima e massima;
+- letture sensori;
+- disconnessione radar;
+- Wi-Fi assente/intermittente;
+- reboot durante allarme;
+- alimentazione rimossa e ripristinata;
+- allarme mentre UI è inattiva;
+- allarmi ravvicinati e sovrapposti.
+
+## 11. Istruzioni operative per il coding agent
+
+Lavorare in modalità **plan-first**:
+
+1. Analizzare la documentazione hardware e produrre il piano.
+2. Elencare le incertezze e i rischi tecnici prima di scrivere codice.
+3. Proporre struttura repository, componenti e dipendenze.
+4. Attendere approvazione prima di modificare o creare file.
+5. Procedere per fasi, con build e test a ogni milestone.
+6. Non eseguire `git push` e non pubblicare release senza richiesta esplicita.
+7. Non introdurre funzionalità fuori MVP senza approvazione.
+8. Aggiornare `README.md`, `docs/HARDWARE.md` e questo documento quando le decisioni cambiano.
+
+### Prima attività richiesta
+
+Non implementare ancora l'intero firmware. Eseguire esclusivamente la **Fase 0 — Ricognizione hardware** e presentare:
+
+- riepilogo verificato della scheda ESP32-C5-Touch-LCD-2.8;
+- tabella pin/periferiche;
+- percorso audio possibile e componenti mancanti;
+- collegamento radar, SHT40 e BH1750 con eventuali conflitti;
+- versione ESP-IDF e librerie consigliate;
+- rischi, punti non verificabili e BOM aggiornata;
+- piano dettagliato delle milestone successive.
+
+Attendere approvazione prima di iniziare la Fase 1.
+
+
+## 12. Riferimenti hardware ufficiali
+
+L'agent deve usare questi riferimenti come fonte primaria e verificare che corrispondano alla revisione della scheda acquistata:
+
+- [Waveshare — Wiki ESP32-C5-Touch-LCD-2.8](https://docs.waveshare.com/ESP32-C5-Touch-LCD-2.8)
+- [Waveshare — Guida ESP-IDF](https://docs.waveshare.com/ESP32-C5-Touch-LCD-2.8/ESP-IDF)
+- [Waveshare — Repository ufficiale, schematici ed esempi](https://github.com/waveshareteam/ESP32-C5-Touch-LCD-2.8)
+- [Waveshare — Pagina prodotto e contenuto confezione](https://www.waveshare.com/product/esp32-c5-touch-lcd-2.8.htm)
+
+### 12.1 Indicazioni di pin già documentate
+
+| Funzione | GPIO / risorsa |
+|---|---|
+| LCD SPI SCK / MOSI | GPIO6 / GPIO7 |
+| LCD DC / CS | GPIO9 / GPIO10 |
+| Touch I²C SDA / SCL | GPIO0 / GPIO1 |
+| Touch INT | GPIO5 |
+| TF SPI MISO / CS | GPIO8 / GPIO23 |
+| I²C onboard | GPIO0 / GPIO1 |
+| RTC PCF85063A | I²C onboard |
+| SHTC3 | I²C onboard |
+| ES8311 I²C | I²C onboard |
+| Audio I²S BCLK / LRCK | GPIO24 / GPIO25 |
+| Audio I²S DOUT / DIN | GPIO26 / GPIO27 |
+| UART0 TX / RX | GPIO11 / GPIO12 |
+| Backlight PWM | CH32V003 EXIO_PWM |
+| Reset LCD / touch | CH32V003 EXIO1 / EXIO0 |
+| Amplifier enable | CH32V003 EXIO3 |
+
+Questa tabella non è una mappa di pin liberi: mostra anche linee già occupate da periferiche onboard. Prima di assegnare il radar o altri moduli, l'agent deve controllare lo schematico e i connettori esposti. Il bus I²C è condiviso con più dispositivi onboard; verificare indirizzi e pull-up prima di aggiungere periferiche.
+
+### 12.2 Toolchain di riferimento
+
+Il repository Waveshare riporta esempi verificati con ESP-IDF 5.5.5 e 6.1; per ridurre il rischio iniziale scegliere una versione stabile già verificata dagli esempi, preferibilmente ESP-IDF 5.5.5, salvo incompatibilità documentata. Gli esempi ESP-IDF del repository usano LVGL 9.5.0. Fissare versione IDF, componenti e commit del BSP nel progetto.

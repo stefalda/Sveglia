@@ -1,0 +1,10 @@
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+.devcontainer/
+*.bin
+*.elf
+*.map
+test_host/build/
+.DS_Store

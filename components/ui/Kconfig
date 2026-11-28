@@ -1,0 +1,11 @@
+menu "Radiosveglia — UI"
+
+    config RV_UI_BOOT_BEEP
+        bool "Beep di conferma all'avvio"
+        default y
+        help
+            Riproduce un breve tono all'avvio: serve come test rapido del percorso
+            audio (ES8311 + NS4150B + speaker) durante il bring-up.
+            Disabilitare a prodotto finito.
+
+endmenu

@@ -1,0 +1,10 @@
+menu "Radiosveglia — sensori"
+
+    config RV_ENABLE_BH1750
+        bool "Abilita BH1750 (luminosità ambientale, header I2C J5)"
+        default n
+        help
+            Abilita la lettura del BH1750 sul bus I2C condiviso (indirizzo 0x23).
+            Richiede il modulo collegato al connettore J5 (IIC_SCL/IIC_SDA, 3V3, GND).
+
+endmenu

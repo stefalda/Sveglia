@@ -1,0 +1,91 @@
+#include "rv_alarm_core.h"
+
+#include <stdio.h>
+#include <string.h>
+
+bool rv_alarm_cfg_valid(const rv_alarm_cfg_t *a)
+{
+    if (!a) return false;
+    if (a->hour > 23) return false;
+    if (a->minute > 59) return false;
+    if ((a->weekday_mask & 0x7F) == 0) return false;
+    if (a->weekday_mask & 0x80) return false;
+    if (a->volume > 100) return false;
+    if (a->snooze_minutes < 1 || a->snooze_minutes > 30) return false;
+    if (a->tone_id > 3) return false;
+    return true;
+}
+
+int rv_alarm_weekday_index(const struct tm *local)
+{
+    if (!local) return 0;
+    /* tm_wday: 0 = domenica. Conversione a 0 = lunedì. */
+    return (local->tm_wday + 6) % 7;
+}
+
+bool rv_alarm_weekday_selected(const rv_alarm_cfg_t *a, int idx)
+{
+    if (!a || idx < 0 || idx >= RV_ALARM_DAYS) return false;
+    return (a->weekday_mask & (1u << idx)) != 0;
+}
+
+time_t rv_alarm_next_occurrence(const rv_alarm_cfg_t *a, time_t now)
+{
+    if (!a || !a->enabled || !rv_alarm_cfg_valid(a)) return 0;
+
+    struct tm base;
+    if (!localtime_r(&now, &base)) return 0;
+
+    struct tm cand = base;
+    cand.tm_hour = a->hour;
+    cand.tm_min = a->minute;
+    cand.tm_sec = 0;
+    cand.tm_isdst = -1; /* lascia decidere a mktime (ora legale) */
+
+    /* giorno 0 = oggi; proviamo fino a 7 giorni avanti */
+    cand.tm_mday = base.tm_mday;
+    for (int d = 0; d <= 7; d++) {
+        struct tm probe = cand;
+        probe.tm_mday += d;
+        probe.tm_hour = a->hour;
+        probe.tm_min = a->minute;
+        probe.tm_sec = 0;
+        probe.tm_isdst = -1;
+
+        time_t t = mktime(&probe);
+        if (t == (time_t)-1) continue;
+        if (t <= now) continue;
+        if (rv_alarm_weekday_selected(a, rv_alarm_weekday_index(&probe))) return t;
+    }
+    return 0;
+}
+
+void rv_alarm_days_label(const rv_alarm_cfg_t *a, char *buf, size_t len)
+{
+    static const char *short_days[RV_ALARM_DAYS] = {"Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"};
+    if (!buf || len == 0) return;
+    buf[0] = '\0';
+    if (!a) return;
+
+    if ((a->weekday_mask & 0x7F) == 0x7F) {
+        snprintf(buf, len, "Tutti i giorni");
+        return;
+    }
+    if ((a->weekday_mask & 0x7F) == 0x1F) {
+        snprintf(buf, len, "Lun-Ven");
+        return;
+    }
+    if ((a->weekday_mask & 0x7F) == 0x60) {
+        snprintf(buf, len, "Weekend");
+        return;
+    }
+
+    size_t used = 0;
+    for (int i = 0; i < RV_ALARM_DAYS; i++) {
+        if (!rv_alarm_weekday_selected(a, i)) continue;
+        int n = snprintf(buf + used, (used < len) ? len - used : 0, "%s%s", used ? ", " : "", short_days[i]);
+        if (n < 0) break;
+        used += (size_t)n;
+        if (used >= len) return;
+    }
+}

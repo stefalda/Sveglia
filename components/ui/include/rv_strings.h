@@ -1,0 +1,41 @@
+#pragma once
+/*
+ * Stringhe UI centralizzate (italiano).
+ * Per una futura localizzazione basta aggiungere una tabella rv_strings_t
+ * e selezionarla in rv_strings.c: nessuna stringa è hard-coded nelle schermate.
+ */
+#include <stddef.h>
+
+typedef struct {
+    const char *app_title;
+    const char *alarms;
+    const char *settings;
+    const char *new_alarm;
+    const char *edit_alarm;
+    const char *no_alarms;
+    const char *save;
+    const char *delete;
+    const char *back;
+    const char *snooze;
+    const char *stop;
+    const char *wake_up;
+    const char *enabled;
+    const char *next_alarm;
+    const char *no_next_alarm;
+    const char *time_not_set;
+    const char *offline;
+    const char *ntp_ok;
+    const char *ntp_wait;
+    const char *brightness;
+    const char *night_brightness;
+    const char *volume;
+    const char *snooze_minutes;
+    const char *info;
+    const char *none;
+    const char *weekday_short[7]; /* lun ... dom */
+    const char *weekday_long[7];
+    const char *month_short[12];
+    const char *day_initial[7]; /* L M M G V S D */
+} rv_strings_t;
+
+extern const rv_strings_t rv_str;

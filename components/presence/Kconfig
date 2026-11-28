@@ -1,0 +1,11 @@
+menu "Radiosveglia — presenza"
+
+    config RV_ENABLE_LD2410
+        bool "Abilita radar LD2410C (UART su header J6)"
+        default n
+        help
+            Il radar usa UART0 (GPIO11/GPIO12 dell'header J6). Con questa opzione
+            il log di console deve essere spostato su USB Serial/JTAG.
+            Driver previsto in Fase 4.
+
+endmenu

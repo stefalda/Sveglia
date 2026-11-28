@@ -77,25 +77,44 @@ app:       avvio completato
 | Riattivazione | attendere lo snooze | audio riparte |
 | Stop | *Ferma* | audio off, sveglia resta attiva per il giorno dopo |
 | Persistenza | riavviare | la sveglia è ancora in elenco e attiva |
+| Una tantum | Nuova → "1 volta" → 1 minuto avanti → Salva | suona una volta; in elenco lo switch risulta **spento** dopo lo scatto |
+| Una tantum + reboot | riavviare durante l'allarme | non risuona il giorno dopo (consumata) |
 | Reboot in allarme | riavviare durante l'allarme | nessun allarme fantasma, nessun doppio fire |
 | Cambio ora | impostare l'ora avanti di 1 h | nessuna doppia attivazione |
 
-## 5. Luminosità e modalità notte
+## 5. Schermo a gesti
+
+| Gesto | Stato di partenza | Atteso | Log |
+|---|---|---|---|
+| 1 tocco | spento | si accende per **10 s**, poi si rispegne | `schermo acceso per 10 s` |
+| 2 tocchi rapidi | spento o 10 s | resta **sempre acceso** | `schermo sempre acceso (doppio tocco)` |
+| 2 tocchi rapidi | sempre acceso | **spento** (backlight 0) | `schermo spento (doppio tocco)` |
+| 1 tocco | spento, sopra un pulsante | si accende **senza** premere il pulsante | — |
+| allarme in corso | spento | si accende e resta acceso finché suona | — |
+
+Da verificare: con backlight a 0 il touch **deve** rispondere (se no, la soglia minima va alzata a 1 %).
+Verificare anche che due tocchi lenti (>450 ms) contino come due tocchi singoli.
+
+## 6. Luminosità e modalità notte
 
 1. Impostazioni → Luminosità: verificare che il pannello scenda/scenda in modo fluido.
 2. Portare la luminosità a 1–3 %: il pannello deve essere **leggibile ma molto fioco**.
    Se non lo è, annotare il valore minimo accettabile: è un parametro da mettere nei default.
-3. Simulare la fascia notte cambiando l'ora (`rv_clock_set_epoch`) o modificando
-   `RV_DEFAULT_NIGHT_START_MIN`: la luminosità deve scendere con rampa, senza sfarfallio.
+3. Impostazioni → *Fascia notte*: verificare che il riepilogo diventi `variabile` quando i giorni
+   differiscono, e che `Tutti` copi la fascia del giorno selezionato sugli altri.
+4. Weekend: impostare venerdì 23:00–09:00 e lasciare gli altri 22:00–08:00; sabato alle 08:30 deve essere
+   ancora modalità notte, domenica alle 08:30 no.
+5. Simulare il passaggio cambiando l'ora (`rv_clock_set_epoch`): la luminosità deve scendere con rampa,
+   senza sfarfallio.
 
-## 6. Audio di precisione
+## 7. Audio di precisione
 
 1. Volume massimo: verificare distorsione a 100 %; se distorce, abbassare
    `RV_AUDIO_CODEC_VOLUME` in `components/audio/rv_audio.c`.
 2. Verificare che a riposo (nessun audio) **non si senta** rumore: `PA` deve essere spento.
 3. Cronometrare la rampa: 20 s dal 33 % al 100 % del target.
 
-## 7. Cosa misurare e riportare
+## 8. Cosa misurare e riportare
 
 | Misura | Strumento | Perché |
 |---|---|---|
@@ -104,7 +123,7 @@ app:       avvio completato
 | Temperatura del case dopo 1 h | termometro/sensore | autoriscaldamento display |
 | Latenza touch (percezione) | a mano | fluidità UI |
 
-## 8. Problemi noti e primi sospetti
+## 9. Problemi noti e primi sospetti
 
 | Sintomo | Prima ipotesi |
 |---|---|
@@ -114,3 +133,5 @@ app:       avvio completato
 | `expander=ESP_FAIL` | firmware CH32V003 perso (non va riflashato senza programmatore dedicato) |
 | Audio muto | `bsp_board_pa_set` / EXIO3 / speaker non collegato |
 | Ora 1970 | RTC senza batteria tampone e senza NTP |
+| Schermo nero che non si riaccende al tocco | PWM 0 non ripristinabile: alzare il minimo a 1 % (`BRIGHT_MIN`) |
+| Doppio tocco non riconosciuto | `TAP_POLL_MS`/`DOUBLE_TAP_MS` in `rv_ui.c`: la finestra è 450 ms |

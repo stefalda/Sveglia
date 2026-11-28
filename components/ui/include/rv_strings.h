@@ -32,6 +32,13 @@ typedef struct {
     const char *snooze_minutes;
     const char *info;
     const char *none;
+    const char *once;          /* "Una tantum" */
+    const char *mode_days;     /* "Giorni" */
+    const char *mode_once;     /* "1 volta" */
+    const char *night_window;  /* "Fascia notte" */
+    const char *all_days;      /* "Tutti" */
+    const char *from;          /* "Inizio" */
+    const char *to;            /* "Fine" */
     const char *weekday_short[7]; /* lun ... dom */
     const char *weekday_long[7];
     const char *month_short[12];

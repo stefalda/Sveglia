@@ -1,7 +1,8 @@
 # Radiosveglia DIY — Specifica di progetto e piano di sviluppo
 
 **Documento per coding agent**  
-**Stato:** specifica iniziale per MVP, aggiornata con la documentazione Waveshare consultata il 27/11/2026  
+**Stato:** specifica iniziale per MVP, aggiornata con la documentazione Waveshare e le decisioni
+del committente del 27/11/2026 (sveglie una tantum, fascia notte per giorno, gesti display)  
 **Piattaforma hardware di riferimento:** Waveshare ESP32-C5-Touch-LCD-2.8  
 **Firmware:** ESP-IDF + LVGL 9  
 **Lingua UI:** italiano (predisporre stringhe centralizzate per futura localizzazione)
@@ -103,7 +104,7 @@ Supportare più sveglie indipendenti. Ogni sveglia contiene:
 
 - identificativo stabile;
 - ora e minuti;
-- giorni di ripetizione (lun-dom);
+- giorni di ripetizione (lun-dom) **oppure** modalità **una tantum**;
 - abilitata/disabilitata;
 - volume;
 - suoneria selezionata (MVP: set limitato di toni locali);
@@ -114,6 +115,8 @@ Funzioni:
 - creare, modificare ed eliminare sveglie;
 - abilitare/disabilitare una sveglia;
 - ripetizione per giorni selezionati;
+- sveglia **una tantum**: suona alla prima occorrenza di hh:mm (oggi o domani) e si
+  disattiva da sola all'istante dello scatto, così un riavvio durante l'allarme non la riarma;
 - gestione corretta del passaggio di giorno e ora legale;
 - attivazione anche senza Wi-Fi;
 - pulsanti touch **Snooze** e **Stop** ben distinguibili;
@@ -136,7 +139,11 @@ L'audio deve essere implementato solo dopo aver verificato il percorso hardware.
 - Schermata orologio come schermata principale.
 - Luminosità regolabile dall'utente.
 - Modalità notturna con luminosità molto bassa, target iniziale 1–5% (da calibrare sul pannello).
-- Fascia oraria notturna configurabile, default indicativo 22:30–07:00.
+- Fascia oraria notturna configurabile **per giorno della settimana** (indice 0 = lunedì),
+  default 22:00–08:00; consente di trattare diversamente il weekend (es. venerdì 23:00–09:00).
+- Spegnimento e accensione del display a gesti: **1 tocco** accende per 10 s,
+  **doppio tocco** porta a "sempre acceso" oppure spegne. Durante un allarme lo schermo
+  resta acceso e il primo tocco a schermo spento viene assorbito (non attiva pulsanti invisibili).
 - Regolazione automatica in base al BH1750, se installato.
 - Rampa di variazione della luminosità per evitare cambi bruschi.
 - Evitare che la retroilluminazione venga spenta completamente se ciò rende impossibile riattivare il pannello via touch/radar.

@@ -18,7 +18,8 @@ components/
   esp32_c5_touch_lcd_2_8/   BSP Waveshare (vendorizzato, non modificato)
   waveshare__esp_lcd_touch_cst3530/, pedrominatel__shtc3/   driver vendorizzati
   board/      rv_board.*   init hardware, luminosità con rampa, batteria, tasto
-  settings/   rv_settings.*  modello config + NVS (schema, default, validazione, listener)
+  settings/   rv_settings.* + rv_night.*   config + NVS (schema v2 con migrazione da v1) e
+                                            logica pura della fascia notte per giorno (testabile)
   clock/      rv_clock.*     TZ POSIX, bootstrap da RTC, riallineamento RTC dopo NTP
   alarm/      rv_alarm_core.* (logica pura, test host) + rv_alarm.* (scheduler, NVS, audio)
   audio/      rv_audio.*     generazione PCM 24 kHz stereo, rampa volume, PA on/off
@@ -56,9 +57,13 @@ app_main
 - Al fire: audio (rampa) + stato `ringing` esposto alla UI.
 - **Snooze**: `snooze_until = now + snooze_minutes`; allo scadere l'audio riparte e `next` resta quello del
   giorno successivo.
+- **Una tantum** (`RV_ALARM_REPEAT_ONCE`): la prossima occorrenza è semplicemente la prima volta che sono
+  hh:mm (oggi o domani), indipendente dalla maschera dei giorni. Allo scatto la sveglia viene **disattivata e
+  persistita subito**, così un riavvio durante l'allarme non la riarma. Snooze e Stop funzionano normalmente.
 - **Stop**: termina l'occorrenza e ricalcola `next`.
-- **Sovrapposizione**: se una seconda sveglia scatta mentre una è attiva o in snooze, **non** si sovrappone
-  audio: l'occorrenza viene registrata e saltata (policy deterministica, log `W`). Documentato in `rv_alarm.c`.
+- **Sovrapposizione** (comportamento confermato): se una seconda sveglia scatta mentre una è attiva o in
+  snooze, **non suona**: l'occorrenza viene consumata, registrata nel log (`W`) e la sveglia in corso resta.
+  Se la seconda è "una tantum" viene comunque consumata (non riproverà domani).
 
 ## Audio
 
@@ -72,7 +77,27 @@ app_main
 - 240×320 portrait, tema scuro: tempo 48 px dominante, data 16 px, sensori 20 px, card prossima sveglia.
 - Touch target ≥ 44 px (le eccezioni sono i 7 selettori giorno in modifica sveglia: 28×30 px, accettato
   per stare nei 240 px di larghezza).
-- Fascia notte configurabile (default 22:30–07:00) → luminosità notte (default 3 %), con rampa.
+- Fascia notte **per giorno della settimana** (default 22:00–08:00 su tutti i giorni), definita come
+  "dalla sera del giorno `d` alla mattina seguente". `rv_night_contains()` gestisce tre casi: finestra nello
+  stesso giorno (`end > start`), finestra a cavallo della mezzanotte (`end < start`, con coda mattutina
+  attribuita al giorno precedente) e `start == end` = nessuna notte. È logica pura, testata su host.
+
+### Stato dello schermo
+
+| Stato | Come ci si arriva | Comportamento |
+|---|---|---|
+| `ALWAYS` (default al boot) | avvio; doppio tocco da `OFF`/`TIMED` | sempre acceso |
+| `TIMED` | 1 tocco da `OFF`; sveglia attiva (120 s) | acceso per 10 s (o 120 s) poi `OFF` |
+| `OFF` | timeout; doppio tocco da `ALWAYS` | backlight a 0, pannello e touch attivi |
+
+- Il task di luminosità (200 ms) è l'unico che scrive il PWM: in `OFF` forza 0, altrimenti applica la rampa
+  verso il target (notte/giorno/lux/presenza). La riaccensione da `OFF` è immediata, senza rampa da 0.
+- La rilevazione dei tocchi è a livello di **indev LVGL** (`lv_indev_get_state` pollato ogni 25 ms): vede i
+  tocchi ovunque, anche sopra i pulsanti, senza bisogno di far "bubblare" gli eventi.
+- Con schermo `OFF` un livello trasparente in `lv_layer_top()` assorbe il primo tocco: si accende senza
+  premere per caso pulsanti invisibili.
+- La specifica vieta di spegnere del tutto la retroilluminazione rendendo il pannello irrecuperabile: qui il
+  touch resta sempre alimentato e il tocco riaccende (verificato in bring-up).
 - Il backlight non viene mai spento del tutto (minimo 1 %): il touch resta utilizzabile. Il radar, se presente,
   riporta al livello diurno.
 
@@ -80,11 +105,14 @@ app_main
 
 | Namespace | Chiave | Contenuto |
 |---|---|---|
-| `rvcfg` | `cfg` | `rv_settings_t` con `schema_version` |
-| `rvalarm` | `n`, `a0..a7` | numero sveglie + blob `rv_alarm_cfg_t` |
+| `rvcfg` | `cfg` | `rv_settings_t` con `schema_version` (v2; migrazione automatica da v1) |
+| `rvalarm` | `ver`, `n`, `a0..a7` | schema archivio sveglie, numero, blob `rv_alarm_cfg_t` |
 
 Campi invalidi → la voce viene scartata; config globale invalida → default sicuri riscritti.
-Migrazione futura: switch su `schema_version` in `rv_settings_init()` (punto unico).
+Migrazione: `rv_settings_init()` legge il blob in un buffer grezzo e switcha su `schema_version`
+(v1 → v2 converte la fascia notte scalare in quella per giorno e riscrive subito).
+Per le sveglie la chiave `ver` fa da guardia: se il layout di `rv_alarm_cfg_t` cambia, l'archivio
+viene azzerato invece di essere interpretato male.
 
 ## Stringhe e localizzazione
 

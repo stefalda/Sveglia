@@ -9,6 +9,7 @@
 #include <time.h>
 
 #include "rv_alarm_core.h"
+#include "rv_night.h"
 
 static int g_checks;
 
@@ -167,6 +168,88 @@ static void test_days_label(void)
     CHECK(strcmp(buf, "Lun, Dom") == 0);
 }
 
+static void test_once_alarm(void)
+{
+    rv_alarm_cfg_t a = {.hour = 7, .minute = 0, .weekday_mask = 0, .repeat_mode = RV_ALARM_REPEAT_ONCE,
+                        .enabled = true, .volume = 50, .snooze_minutes = 5};
+    CHECK(rv_alarm_cfg_valid(&a));
+
+    /* martedì 06:00 -> oggi alle 07:00 */
+    struct tm t = {0};
+    t.tm_year = 2026 - 1900;
+    t.tm_mon = 11;
+    t.tm_mday = 1;
+    t.tm_hour = 6;
+    t.tm_isdst = -1;
+    time_t now = mktime(&t);
+    time_t next = rv_alarm_next_occurrence(&a, now);
+    struct tm nx;
+    localtime_r(&next, &nx);
+    CHECK(nx.tm_mday == 1 && nx.tm_hour == 7);
+
+    /* martedì 08:00 -> domani alle 07:00 */
+    t.tm_hour = 8;
+    t.tm_isdst = -1;
+    now = mktime(&t);
+    next = rv_alarm_next_occurrence(&a, now);
+    localtime_r(&next, &nx);
+    CHECK(nx.tm_mday == 2 && nx.tm_hour == 7);
+
+    /* una tantum disabilitata -> nessuna occorrenza */
+    a.enabled = false;
+    CHECK(rv_alarm_next_occurrence(&a, now) == 0);
+    a.enabled = true;
+
+    /* maschera obbligatoria solo per la ricorrenza settimanale */
+    a.repeat_mode = RV_ALARM_REPEAT_WEEKLY;
+    CHECK(!rv_alarm_cfg_valid(&a));
+    a.weekday_mask = 0x7F;
+    CHECK(rv_alarm_cfg_valid(&a));
+
+    a.repeat_mode = RV_ALARM_REPEAT_ONCE;
+    char buf[32];
+    rv_alarm_days_label(&a, buf, sizeof(buf));
+    CHECK(strcmp(buf, "Una tantum") == 0);
+}
+
+static void test_night_window(void)
+{
+    uint16_t start[RV_NIGHT_DAYS], end[RV_NIGHT_DAYS];
+    for (int i = 0; i < RV_NIGHT_DAYS; i++) {
+        start[i] = 22 * 60; /* 22:00 */
+        end[i] = 8 * 60;    /* 08:00 */
+    }
+
+    /* lunedì = 0 */
+    CHECK(rv_night_contains(start, end, 0, 23 * 60));       /* lunedì 23:00 -> notte */
+    CHECK(rv_night_contains(start, end, 0, 12 * 60) == false); /* lunedì 12:00 -> giorno */
+    CHECK(rv_night_contains(start, end, 1, 7 * 60));        /* martedì 07:00, coda di lunedì */
+    CHECK(rv_night_contains(start, end, 1, 8 * 60) == false); /* martedì 08:00 */
+    CHECK(rv_night_contains(start, end, 1, 21 * 60 + 59) == false);
+    CHECK(rv_night_contains(start, end, 1, 22 * 60));
+
+    /* venerdì 23:00-09:00, altri giorni 22:00-08:00 */
+    start[4] = 23 * 60;
+    end[4] = 9 * 60;
+    CHECK(rv_night_contains(start, end, 5, 8 * 60 + 30)); /* sabato 08:30: ancora notte (da venerdì) */
+    CHECK(rv_night_contains(start, end, 6, 8 * 60 + 30) == false); /* domenica 08:30: no (sabato finisce 08:00) */
+    CHECK(rv_night_contains(start, end, 5, 10 * 60) == false);
+
+    /* finestra nello stesso giorno (01:00-06:00) */
+    for (int i = 0; i < RV_NIGHT_DAYS; i++) {
+        start[i] = 1 * 60;
+        end[i] = 6 * 60;
+    }
+    CHECK(rv_night_contains(start, end, 2, 2 * 60));
+    CHECK(rv_night_contains(start, end, 2, 7 * 60) == false);
+    CHECK(rv_night_contains(start, end, 2, 0) == false);
+
+    /* start == end: nessuna fascia */
+    start[3] = end[3] = 5 * 60;
+    CHECK(rv_night_contains(start, end, 3, 5 * 60) == false);
+    CHECK(rv_night_contains(start, end, 3, 23 * 60) == false);
+}
+
 int main(void)
 {
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
@@ -179,6 +262,8 @@ int main(void)
     test_dst_spring_forward();
     test_dst_fall_back();
     test_days_label();
+    test_once_alarm();
+    test_night_window();
 
     printf("OK: %d controlli superati\n", g_checks);
     return 0;

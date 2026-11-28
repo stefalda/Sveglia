@@ -1,12 +1,12 @@
 #include "rv_board.h"
 
-#include <string.h>
-
 #include <stdio.h>
+#include <string.h>
 
 #include "bsp/esp-bsp.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "rv_clock.h"
@@ -22,7 +22,8 @@ static const char *TAG = "rv_board";
 #define RAMP_PERIOD_MS 200
 
 static volatile int s_applied = -1;
-static volatile int s_desired = 50;
+static volatile int s_disp_mode = RV_DISPLAY_ALWAYS;
+static volatile uint64_t s_deadline_us; /* valido in RV_DISPLAY_TIMED */
 
 static void log_status(const bsp_init_status_t *st)
 {
@@ -72,7 +73,6 @@ esp_err_t rv_board_brightness_set(int percent)
 {
     if (percent < BRIGHT_MIN) percent = BRIGHT_MIN;
     if (percent > BRIGHT_MAX) percent = BRIGHT_MAX;
-    s_desired = percent;
     s_applied = percent;
     return bsp_display_brightness_set(percent);
 }
@@ -82,12 +82,57 @@ int rv_board_brightness_get(void)
     return s_applied;
 }
 
+/* ---------------------------------------------------------------- schermo */
+
+rv_display_mode_t rv_display_mode(void)
+{
+    return (rv_display_mode_t)s_disp_mode;
+}
+
+bool rv_display_is_on(void)
+{
+    return s_disp_mode != RV_DISPLAY_OFF;
+}
+
+void rv_display_tap(void)
+{
+    int mode = s_disp_mode;
+    if (mode == RV_DISPLAY_ALWAYS) return; /* già sempre acceso */
+    s_deadline_us = (uint64_t)esp_timer_get_time() + (uint64_t)RV_DISPLAY_TAP_SECONDS * 1000000ULL;
+    s_disp_mode = RV_DISPLAY_TIMED;
+    if (mode == RV_DISPLAY_OFF) ESP_LOGI(TAG, "schermo acceso per %d s", RV_DISPLAY_TAP_SECONDS);
+}
+
+void rv_display_double_tap(void)
+{
+    int mode = s_disp_mode;
+    if (mode == RV_DISPLAY_ALWAYS) {
+        s_disp_mode = RV_DISPLAY_OFF;
+        s_deadline_us = 0;
+        ESP_LOGI(TAG, "schermo spento (doppio tocco)");
+    } else {
+        s_disp_mode = RV_DISPLAY_ALWAYS;
+        s_deadline_us = 0;
+        ESP_LOGI(TAG, "schermo sempre acceso (doppio tocco)");
+    }
+}
+
+void rv_display_wake(uint32_t seconds)
+{
+    if (s_disp_mode == RV_DISPLAY_ALWAYS) return;
+    s_deadline_us = (uint64_t)esp_timer_get_time() + (uint64_t)seconds * 1000000ULL;
+    s_disp_mode = RV_DISPLAY_TIMED;
+}
+
+/* ---------------------------------------------------------------- luminosità */
+
 bool rv_board_night_mode_active(void)
 {
     struct tm now;
     if (!rv_clock_get_tm(&now)) return false;
-    uint16_t minutes = (uint16_t)(now.tm_hour * 60 + now.tm_min);
-    return rv_settings_in_night_window(rv_settings_ptr(), minutes);
+    const int weekday = (now.tm_wday + 6) % 7; /* 0 = lunedì */
+    const uint16_t minutes = (uint16_t)(now.tm_hour * 60 + now.tm_min);
+    return rv_settings_in_night_window(rv_settings_ptr(), weekday, minutes);
 }
 
 static int lux_to_percent(float lux, int night, int day)
@@ -114,7 +159,6 @@ static int compute_target(void)
     }
 
     if (st->presence_enabled && rv_presence_available() && rv_presence_detected()) {
-        /* la presenza riporta al livello diurno anche in fascia notte soft */
         if (st->bright_day > target) target = st->bright_day;
     }
 
@@ -123,31 +167,56 @@ static int compute_target(void)
     return target;
 }
 
+/** Applica la luminosità: 0 = spento immediato, altrimenti rampa verso il target. */
+static void apply_brightness(int target)
+{
+    if (target <= 0) {
+        if (s_applied != 0) {
+            s_applied = 0;
+            (void)bsp_display_brightness_set(0);
+        }
+        return;
+    }
+
+    /* riaccensione da spento: nessuna rampa da 0, si va subito al livello */
+    if (s_applied <= 0) {
+        s_applied = target;
+        (void)bsp_display_brightness_set(target);
+        return;
+    }
+
+    if (target == s_applied) return;
+
+    int next = s_applied;
+    if (next < target) next += RAMP_STEP;
+    else next -= RAMP_STEP;
+    if (next < BRIGHT_MIN) next = BRIGHT_MIN;
+    if (next > BRIGHT_MAX) next = BRIGHT_MAX;
+    if (next > target && next - target < RAMP_STEP) next = target;
+    if (next < target && target - next < RAMP_STEP) next = target;
+
+    if (next != s_applied) {
+        s_applied = next;
+        (void)bsp_display_brightness_set(next);
+    }
+}
+
 static void brightness_task(void *arg)
 {
     (void)arg;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(RAMP_PERIOD_MS));
 
-        /* il target dipende sempre da fascia notte + (opzionale) lux/presenza;
-         * i cursori delle impostazioni scrivono il livello del modo corrente. */
-        int target = compute_target();
-
-        if (target == s_applied) continue;
-
-        int next = s_applied;
-        if (next < 0) next = target;
-        else if (next < target) next += RAMP_STEP;
-        else if (next > target) next -= RAMP_STEP;
-        if (next < BRIGHT_MIN) next = BRIGHT_MIN;
-        if (next > BRIGHT_MAX) next = BRIGHT_MAX;
-        if (next > target && next - target < RAMP_STEP) next = target;
-        if (next < target && target - next < RAMP_STEP) next = target;
-
-        if (next != s_applied) {
-            s_applied = next;
-            (void)bsp_display_brightness_set(next);
+        if (s_disp_mode == RV_DISPLAY_TIMED && esp_timer_get_time() >= (int64_t)s_deadline_us) {
+            s_disp_mode = RV_DISPLAY_OFF;
+            ESP_LOGI(TAG, "timeout schermo: spento");
         }
+
+        if (s_disp_mode == RV_DISPLAY_OFF) {
+            apply_brightness(0);
+            continue;
+        }
+        apply_brightness(compute_target());
     }
 }
 
@@ -155,7 +224,6 @@ esp_err_t rv_board_brightness_start(void)
 {
     const rv_settings_t *st = rv_settings_ptr();
     int start = rv_board_night_mode_active() ? st->bright_night : st->bright_day;
-    s_desired = start;
     s_applied = start;
     esp_err_t err = bsp_display_brightness_set(start);
     if (err != ESP_OK) ESP_LOGW(TAG, "set brightness: %s", esp_err_to_name(err));

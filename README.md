@@ -13,7 +13,7 @@ consumo notturno ridotto. Niente cloud, niente app: il dispositivo è autonomo.
 | 0 — Ricognizione hardware | ✅ [`docs/HARDWARE.md`](docs/HARDWARE.md) |
 | 1 — Scheletro firmware + UI | ✅ compilata, ⏳ da validare sulla board |
 | 2 — Orologio + persistenza | ✅ compilata, ⏳ da validare (RTC/NTP) |
-| 3 — Sveglie + audio | 🟡 scheduler/CRUD/snooze pronti, audio da ascoltare |
+| 3 — Sveglie + audio | 🟡 scheduler/CRUD/snooze/una tantum pronti, audio da ascoltare |
 | 4 — Sensori + display adattivo | 🟡 SHTC3 e rampa luminosità pronti, BH1750/radar stub |
 | 5 — Stabilizzazione MVP | ⏳ |
 
@@ -21,11 +21,15 @@ consumo notturno ridotto. Niente cloud, niente app: il dispositivo è autonomo.
 
 - **Home**: ora 24 h grande, giorno e data in italiano, temperatura/umidità (SHTC3), prossima sveglia,
   stato Wi-Fi/NTP, tensione batteria; accesso a Sveglie e Impostazioni.
-- **Sveglie**: fino a 8 sveglie, CRUD completo, giorni della settimana, on/off, snooze configurabile.
+- **Sveglie**: fino a 8 sveglie, CRUD completo, ripetizione per giorni **oppure una tantum**
+  (suona una volta e si disattiva da sola), on/off, snooze configurabile.
 - **Sveglia attiva**: schermata dedicata con *Rinvia* e *Ferma*; audio con rampa di volume.
 - **Orologio**: RTC PCF85063A all'avvio, NTP su Wi-Fi, fuso `Europe/Rome` con ora legale (regola POSIX),
   riallineamento RTC ogni 5 minuti.
-- **Luminosità**: giorno/notte configurabili, rampa morbida, predisposizione BH1750 e presenza radar.
+- **Luminosità**: giorno/notte configurabili, rampa morbida, fascia notte **per giorno della settimana**
+  (default 22:00–08:00, così il weekend può essere diverso), predisposizione BH1750 e presenza radar.
+- **Schermo**: 1 tocco = acceso 10 s, doppio tocco = sempre acceso / spento; durante un allarme resta
+  acceso e il primo tocco a schermo spento non preme pulsanti invisibili.
 - **Offline-first**: senza rete orologio (da RTC) e sveglie funzionano; Wi-Fi riconnette con backoff.
 
 ## Hardware richiesto

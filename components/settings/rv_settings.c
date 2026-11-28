@@ -1,5 +1,6 @@
 #include "rv_settings.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "esp_log.h"
@@ -13,6 +14,23 @@ static const char *TAG = "rv_settings";
 #define NVS_NS "rvcfg"
 #define NVS_KEY "cfg"
 
+/* Layout v1 (pre-feature fascia notte per giorno). Solo per migrazione. */
+typedef struct {
+    uint32_t schema_version;
+    char tz[RV_TZ_LEN];
+    char wifi_ssid[RV_SSID_LEN + 1];
+    char wifi_pass[RV_PASS_LEN + 1];
+    uint8_t bright_day;
+    uint8_t bright_night;
+    uint16_t night_start_min;
+    uint16_t night_end_min;
+    bool auto_brightness;
+    uint8_t volume;
+    uint8_t snooze_minutes;
+    bool presence_enabled;
+    uint16_t presence_timeout_s;
+} rv_settings_v1_t;
+
 static rv_settings_t s_cfg;
 static SemaphoreHandle_t s_lock;
 static rv_settings_listener_t s_listener;
@@ -24,8 +42,10 @@ static void settings_defaults(rv_settings_t *s)
     strlcpy(s->tz, RV_DEFAULT_TZ, sizeof(s->tz));
     s->bright_day = RV_DEFAULT_BRIGHT_DAY;
     s->bright_night = RV_DEFAULT_BRIGHT_NIGHT;
-    s->night_start_min = RV_DEFAULT_NIGHT_START_MIN;
-    s->night_end_min = RV_DEFAULT_NIGHT_END_MIN;
+    for (int i = 0; i < RV_NIGHT_DAYS; i++) {
+        s->night_start_min[i] = RV_DEFAULT_NIGHT_START_MIN;
+        s->night_end_min[i] = RV_DEFAULT_NIGHT_END_MIN;
+    }
     s->volume = RV_DEFAULT_VOLUME;
     s->snooze_minutes = RV_DEFAULT_SNOOZE_MIN;
     s->auto_brightness = false;
@@ -54,7 +74,10 @@ esp_err_t rv_settings_validate(const rv_settings_t *s)
     if (s->tz[0] == '\0' || memchr(s->tz, '\0', sizeof(s->tz)) == NULL) return ESP_ERR_INVALID_ARG;
     if (s->bright_day < 1 || s->bright_day > 100) return ESP_ERR_INVALID_ARG;
     if (s->bright_night < 1 || s->bright_night > 100) return ESP_ERR_INVALID_ARG;
-    if (s->night_start_min >= 24 * 60 || s->night_end_min > 24 * 60) return ESP_ERR_INVALID_ARG;
+    for (int i = 0; i < RV_NIGHT_DAYS; i++) {
+        if (s->night_start_min[i] > 24 * 60 - 1) return ESP_ERR_INVALID_ARG;
+        if (s->night_end_min[i] > 24 * 60) return ESP_ERR_INVALID_ARG;
+    }
     if (s->volume > 100) return ESP_ERR_INVALID_ARG;
     if (s->snooze_minutes < 1 || s->snooze_minutes > 30) return ESP_ERR_INVALID_ARG;
     if (s->presence_timeout_s < 10 || s->presence_timeout_s > 3600) return ESP_ERR_INVALID_ARG;
@@ -72,11 +95,35 @@ static void settings_sanitize(rv_settings_t *s)
     s->wifi_pass[RV_PASS_LEN] = '\0';
     s->bright_day = clamp_u8(s->bright_day, 1, 100);
     s->bright_night = clamp_u8(s->bright_night, 1, 100);
-    s->night_start_min = clamp_u16(s->night_start_min, 0, 24 * 60 - 1);
-    s->night_end_min = clamp_u16(s->night_end_min, 0, 24 * 60);
+    for (int i = 0; i < RV_NIGHT_DAYS; i++) {
+        s->night_start_min[i] = clamp_u16(s->night_start_min[i], 0, 24 * 60 - 1);
+        s->night_end_min[i] = clamp_u16(s->night_end_min[i], 0, 24 * 60);
+    }
     s->volume = clamp_u8(s->volume, 0, 100);
     s->snooze_minutes = clamp_u8(s->snooze_minutes, 1, 30);
     s->presence_timeout_s = clamp_u16(s->presence_timeout_s, 10, 3600);
+}
+
+/* Migrazione v1 -> v2: la fascia notte scalare diventa per-giorno. */
+static void migrate_from_v1(const rv_settings_v1_t *old, rv_settings_t *out)
+{
+    settings_defaults(out);
+    strlcpy(out->tz, old->tz, sizeof(out->tz));
+    out->tz[sizeof(out->tz) - 1] = '\0';
+    strlcpy(out->wifi_ssid, old->wifi_ssid, sizeof(out->wifi_ssid));
+    strlcpy(out->wifi_pass, old->wifi_pass, sizeof(out->wifi_pass));
+    out->bright_day = old->bright_day;
+    out->bright_night = old->bright_night;
+    for (int i = 0; i < RV_NIGHT_DAYS; i++) {
+        out->night_start_min[i] = old->night_start_min;
+        out->night_end_min[i] = old->night_end_min;
+    }
+    out->auto_brightness = old->auto_brightness;
+    out->volume = old->volume;
+    out->snooze_minutes = old->snooze_minutes;
+    out->presence_enabled = old->presence_enabled;
+    out->presence_timeout_s = old->presence_timeout_s;
+    settings_sanitize(out);
 }
 
 static esp_err_t settings_load_from_nvs(rv_settings_t *out)
@@ -86,12 +133,35 @@ static esp_err_t settings_load_from_nvs(rv_settings_t *out)
     if (err == ESP_ERR_NVS_NOT_FOUND) return ESP_ERR_NOT_FOUND;
     if (err != ESP_OK) return err;
 
-    size_t len = sizeof(*out);
-    err = nvs_get_blob(h, NVS_KEY, out, &len);
+    /* buffer sovradimensionato: il blob può essere di una versione precedente */
+    uint8_t raw[sizeof(rv_settings_t) + 64];
+    size_t len = sizeof(raw);
+    err = nvs_get_blob(h, NVS_KEY, raw, &len);
     nvs_close(h);
     if (err != ESP_OK) return err;
-    if (len != sizeof(*out)) return ESP_ERR_INVALID_SIZE;
-    return ESP_OK;
+    if (len < sizeof(uint32_t)) return ESP_ERR_INVALID_SIZE;
+
+    uint32_t version = 0;
+    memcpy(&version, raw, sizeof(version));
+
+    if (version == RV_SCHEMA_VERSION) {
+        if (len != sizeof(rv_settings_t)) return ESP_ERR_INVALID_SIZE;
+        memcpy(out, raw, sizeof(*out));
+        return ESP_OK;
+    }
+    if (version == 1) {
+        if (len < sizeof(rv_settings_v1_t)) return ESP_ERR_INVALID_SIZE;
+        rv_settings_v1_t old;
+        memcpy(&old, raw, sizeof(old));
+        if (len != sizeof(rv_settings_v1_t)) return ESP_ERR_INVALID_SIZE;
+        ESP_LOGI(TAG, "migrazione impostazioni v1 -> v%d", RV_SCHEMA_VERSION);
+        migrate_from_v1(&old, out);
+        /* riscrive subito il blob aggiornato */
+        (void)rv_settings_save(out);
+        return ESP_OK;
+    }
+    ESP_LOGW(TAG, "schema_version %u sconosciuta: default", (unsigned)version);
+    return ESP_ERR_INVALID_VERSION;
 }
 
 esp_err_t rv_settings_save(const rv_settings_t *s)
@@ -141,7 +211,7 @@ esp_err_t rv_settings_init(void)
         settings_sanitize(&loaded);
         if (rv_settings_validate(&loaded) == ESP_OK) {
             s_cfg = loaded;
-            ESP_LOGI(TAG, "impostazioni caricate da NVS");
+            ESP_LOGI(TAG, "impostazioni caricate da NVS (schema v%u)", (unsigned)loaded.schema_version);
             return ESP_OK;
         }
         ESP_LOGW(TAG, "impostazioni invalide in NVS: ripristino default");
@@ -150,7 +220,6 @@ esp_err_t rv_settings_init(void)
     }
 
     settings_defaults(&s_cfg);
-    /* Persistenza best-effort: se fallisce restiamo con i default in RAM. */
     rv_settings_t d = s_cfg;
     (void)rv_settings_save(&d);
     return ESP_OK;
@@ -169,15 +238,32 @@ const rv_settings_t *rv_settings_ptr(void)
     return &s_cfg;
 }
 
-bool rv_settings_in_night_window(const rv_settings_t *s, uint16_t m)
+bool rv_settings_in_night_window(const rv_settings_t *s, int weekday, uint16_t minutes_of_day)
 {
     if (!s) return false;
-    uint16_t start = s->night_start_min;
-    uint16_t end = s->night_end_min;
-    if (start == end) return false;
-    if (start < end) return m >= start && m < end;
-    /* finestra a cavallo della mezzanotte */
-    return m >= start || m < end;
+    return rv_night_contains(s->night_start_min, s->night_end_min, weekday, minutes_of_day);
+}
+
+void rv_settings_night_summary(const rv_settings_t *s, char *buf, size_t len)
+{
+    if (!buf || len == 0) return;
+    buf[0] = '\0';
+    if (!s) return;
+
+    bool uniform = true;
+    for (int i = 1; i < RV_NIGHT_DAYS; i++) {
+        if (s->night_start_min[i] != s->night_start_min[0] || s->night_end_min[i] != s->night_end_min[0]) {
+            uniform = false;
+            break;
+        }
+    }
+    if (!uniform) {
+        snprintf(buf, len, "variabile");
+        return;
+    }
+    snprintf(buf, len, "%02u:%02u-%02u:%02u", (unsigned)(s->night_start_min[0] / 60),
+             (unsigned)(s->night_start_min[0] % 60), (unsigned)(s->night_end_min[0] / 60),
+             (unsigned)(s->night_end_min[0] % 60));
 }
 
 void rv_settings_set_listener(rv_settings_listener_t cb)

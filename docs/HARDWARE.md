@@ -176,6 +176,11 @@ step PWM: la calibrazione della modalità notte va fatta a occhio sulla board.
   retroilluminazione viene abilitata. Il BSP tiene spento il backlight fino a `show()`.
 - Tear-avoid mode: `NONE` (nessun pin TE collegato).
 - Touch: coordinate I²C, `INT` su GPIO5; reset via EXIO0.
+- **Accensione/spegnimento display**: si agisce solo sul PWM del CH32V003 (0 = spento). Il pannello e il
+  touch restano alimentati, quindi il tocco riaccende: gesti 1 tocco = 10 s, doppio tocco = sempre acceso /
+  spento. Il PWM a 0 deve essere verificato sul campo: se il pannello non si riaccende, alzare il minimo a 1 %.
+- Touch target minimi: pulsanti ≥ 36 px; i 7 selettori giorno (28×30 px) sono l'unica eccezione, per stare
+  nei 240 px di larghezza.
 
 ---
 
@@ -250,7 +255,8 @@ la console.
 3. **Batteria tampone RTC**: non inclusa. Senza di essa, "offline-first" vale solo con RTC alimentato o dopo NTP.
 4. **Speaker in confezione**: dichiarato dalla pagina prodotto, da verificare alla consegna.
 5. **Risoluzione PWM al minimo**: 1 % ≈ 2 step su 255; la modalità notte potrebbe sfarfallare o essere troppo
-   luminosa. Mitigazione software: rampa + step minimo 1 %, ma la resa dipende dal pannello.
+   luminosa. Mitigazione software: rampa + step minimo 1 %, ma la resa dipende dal pannello. Lo stesso PWM a 0
+   viene usato per spegnere il display: verificare che da 0 si possa sempre tornare su.
 6. **Consumo reale** a backlight 100 % + audio: da misurare (alimentatore da 2 A).
 7. **ES8311 senza MCLK**: sample rate non standard potrebbero degradare; usiamo 24 kHz come Waveshare.
 8. **I²C condiviso**: BH1750 + 6 dispositivi onboard; a 400 kHz con 2 kΩ di pull-up il carico capacitivo è
@@ -333,8 +339,8 @@ via USB. Se si collega il radar su J6 è obbligatorio passare a
 | 0 — Ricognizione hardware | ✅ completata | questo documento |
 | 1 — Scheletro firmware e UI | ✅ implementata, ⏳ da validare su hardware | 5 schermate LVGL, tema scuro, navigazione |
 | 2 — Orologio e persistenza | ✅ implementata, ⏳ da validare | RTC + SNTP + TZ POSIX, NVS con `schema_version` |
-| 3 — Sveglie e audio | 🟡 parziale | scheduler + CRUD + snooze/stop + rampa volume; manca la verifica audio reale |
-| 4 — Sensori e display adattivo | 🟡 parziale | SHTC3 ok, rampa luminosità e fascia notte ok; BH1750 e radar solo stub |
+| 3 — Sveglie e audio | 🟡 parziale | scheduler + CRUD + snooze/stop + **una tantum** + policy "la seconda non suona" + rampa volume; manca la verifica audio reale |
+| 4 — Sensori e display adattivo | 🟡 parziale | SHTC3 ok, rampa luminosità, fascia notte per giorno e gesti schermo ok; BH1750 e radar solo stub |
 | 5 — Stabilizzazione MVP | ⏳ | soak 48 h, blackout, cambio ora, consumi |
 
 Dettaglio delle scelte tecniche successive: `docs/ARCHITECTURE.md`.

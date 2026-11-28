@@ -16,6 +16,10 @@ static const char *TAG = "rv_alarm";
 #define NVS_NS "rvalarm"
 #define NVS_KEY_COUNT "n"
 #define NVS_KEY_ITEM "a"
+#define NVS_KEY_SCHEMA "ver"
+/* Cambiare questo valore quando il layout di rv_alarm_cfg_t cambia:
+ * i record di una versione precedente vengono scartati. */
+#define RV_ALARM_SCHEMA 2
 
 typedef struct {
     rv_alarm_cfg_t cfg;
@@ -40,7 +44,8 @@ static esp_err_t persist_all(void)
     if (err != ESP_OK) return err;
 
     uint8_t n = (uint8_t)s_count;
-    err = nvs_set_u8(h, NVS_KEY_COUNT, n);
+    err = nvs_set_u8(h, NVS_KEY_SCHEMA, RV_ALARM_SCHEMA);
+    if (err == ESP_OK) err = nvs_set_u8(h, NVS_KEY_COUNT, n);
     for (int i = 0; err == ESP_OK && i < s_count; i++) {
         char key[16];
         snprintf(key, sizeof(key), "%s%u", NVS_KEY_ITEM, (unsigned)i);
@@ -60,7 +65,17 @@ static esp_err_t persist_all(void)
 static void load_all(void)
 {
     nvs_handle_t h;
-    if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) {
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) {
+        s_count = 0;
+        return;
+    }
+
+    uint8_t schema = 0;
+    if (nvs_get_u8(h, NVS_KEY_SCHEMA, &schema) != ESP_OK || schema != RV_ALARM_SCHEMA) {
+        ESP_LOGW(TAG, "schema sveglie %u != %d: archivio azzerato", (unsigned)schema, RV_ALARM_SCHEMA);
+        (void)nvs_erase_all(h);
+        (void)nvs_commit(h);
+        nvs_close(h);
         s_count = 0;
         return;
     }
@@ -163,12 +178,22 @@ static void alarm_task(void *arg)
             if (!s_ringing && !s_snoozed) {
                 start_ring_locked(&slot->cfg);
             } else if (!is_current) {
-                /* Politica MVP: nessuna sovrapposizione audio. L'occorrenza
-                 * viene consumata e registrata; la sveglia in corso resta. */
-                ESP_LOGW(TAG, "sveglia %u scattata mentre %u è attiva: occorrenza saltata",
+                /* Politica MVP: nessuna sovrapposizione audio. La sveglia in corso
+                 * resta; la seconda occorrenza viene consumata e registrata. */
+                ESP_LOGW(TAG, "sveglia %u scattata mentre %u è attiva: la seconda non suona",
                          (unsigned)slot->cfg.id, (unsigned)s_ring_id);
             }
-            slot->next = rv_alarm_next_occurrence(&slot->cfg, now);
+
+            if (slot->cfg.repeat_mode == RV_ALARM_REPEAT_ONCE) {
+                /* una tantum: consumata subito, così un reboot durante l'allarme
+                 * non la riarma per il giorno dopo */
+                slot->cfg.enabled = false;
+                slot->next = 0;
+                (void)persist_all();
+                ESP_LOGI(TAG, "sveglia una tantum %u consumata", (unsigned)slot->cfg.id);
+            } else {
+                slot->next = rv_alarm_next_occurrence(&slot->cfg, now);
+            }
         }
 
         xSemaphoreGive(s_lock);
@@ -227,9 +252,11 @@ esp_err_t rv_alarm_upsert(const rv_alarm_cfg_t *cfg, uint32_t *assigned_id)
 {
     if (!cfg) return ESP_ERR_INVALID_ARG;
     rv_alarm_cfg_t in = *cfg;
-    if (!rv_alarm_cfg_valid(&in)) return ESP_ERR_INVALID_ARG;
     if (in.snooze_minutes < 1) in.snooze_minutes = 1;
     if (in.volume > 100) in.volume = 100;
+    /* per una tantum la maschera non ha significato */
+    if (in.repeat_mode == RV_ALARM_REPEAT_ONCE) in.weekday_mask = 0;
+    if (!rv_alarm_cfg_valid(&in)) return ESP_ERR_INVALID_ARG;
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     int idx = -1;

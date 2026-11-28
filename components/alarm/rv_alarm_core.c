@@ -8,7 +8,8 @@ bool rv_alarm_cfg_valid(const rv_alarm_cfg_t *a)
     if (!a) return false;
     if (a->hour > 23) return false;
     if (a->minute > 59) return false;
-    if ((a->weekday_mask & 0x7F) == 0) return false;
+    if (a->repeat_mode > RV_ALARM_REPEAT_ONCE) return false;
+    if (a->repeat_mode == RV_ALARM_REPEAT_WEEKLY && (a->weekday_mask & 0x7F) == 0) return false;
     if (a->weekday_mask & 0x80) return false;
     if (a->volume > 100) return false;
     if (a->snooze_minutes < 1 || a->snooze_minutes > 30) return false;
@@ -36,25 +37,20 @@ time_t rv_alarm_next_occurrence(const rv_alarm_cfg_t *a, time_t now)
     struct tm base;
     if (!localtime_r(&now, &base)) return 0;
 
-    struct tm cand = base;
-    cand.tm_hour = a->hour;
-    cand.tm_min = a->minute;
-    cand.tm_sec = 0;
-    cand.tm_isdst = -1; /* lascia decidere a mktime (ora legale) */
+    const bool once = a->repeat_mode == RV_ALARM_REPEAT_ONCE;
 
-    /* giorno 0 = oggi; proviamo fino a 7 giorni avanti */
-    cand.tm_mday = base.tm_mday;
     for (int d = 0; d <= 7; d++) {
-        struct tm probe = cand;
-        probe.tm_mday += d;
+        struct tm probe = base;
+        probe.tm_mday = base.tm_mday + d;
         probe.tm_hour = a->hour;
         probe.tm_min = a->minute;
         probe.tm_sec = 0;
-        probe.tm_isdst = -1;
+        probe.tm_isdst = -1; /* lascia decidere a mktime (ora legale) */
 
         time_t t = mktime(&probe);
         if (t == (time_t)-1) continue;
         if (t <= now) continue;
+        if (once) return t; /* una tantum: la prima occorrenza utile */
         if (rv_alarm_weekday_selected(a, rv_alarm_weekday_index(&probe))) return t;
     }
     return 0;
@@ -66,6 +62,11 @@ void rv_alarm_days_label(const rv_alarm_cfg_t *a, char *buf, size_t len)
     if (!buf || len == 0) return;
     buf[0] = '\0';
     if (!a) return;
+
+    if (a->repeat_mode == RV_ALARM_REPEAT_ONCE) {
+        snprintf(buf, len, "Una tantum");
+        return;
+    }
 
     if ((a->weekday_mask & 0x7F) == 0x7F) {
         snprintf(buf, len, "Tutti i giorni");

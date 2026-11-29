@@ -16,6 +16,7 @@
 #include "rv_board.h"
 #include "rv_clock.h"
 #include "rv_fonts.h"
+#include "rv_knock.h"
 #include "rv_net.h"
 #include "rv_sensors.h"
 #include "rv_settings.h"
@@ -1510,10 +1511,14 @@ esp_err_t rv_ui_init(void)
     lv_timer_create(tick_cb, 250, NULL);
     lv_timer_create(tap_poll_cb, TAP_POLL_MS, NULL);
 
-#if CONFIG_RV_AUDIO_KNOCK
-    rv_audio_set_knock_cb(on_knock);
-    if (rv_audio_monitor_enable(true) == ESP_OK) ESP_LOGI(TAG, "colpi sul tavolo: ascolto attivo");
-#endif
+    /* I gesti da colpo usano l'accelerometro: sente la vibrazione meccanica del
+     * piano e ignora l'audio (che col microfono era indistinguibile). */
+    rv_knock_set_cb(on_knock);
+    if (rv_knock_init() == ESP_OK) {
+        ESP_LOGI(TAG, "gesti da colpo: accelerometro");
+    } else {
+        ESP_LOGW(TAG, "accelerometro non disponibile: nessun gesto da colpo");
+    }
 
     bsp_display_unlock();
     ESP_LOGI(TAG, "UI pronta (%dx%d, tema scuro, font Latin-1)", SCR_W, SCR_H);

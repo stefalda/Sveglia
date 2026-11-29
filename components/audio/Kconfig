@@ -1,15 +1,19 @@
 menu "Radiosveglia — audio"
 
     config RV_AUDIO_KNOCK
-        bool "Rileva colpi sul piano d'appoggio dal microfono"
-        default y
+        bool "Rileva colpi sul piano d'appoggio dal microfono (sperimentale)"
+        default n
         help
             Con l'ascolto attivo il codec resta aperto (amplificatore spento) e ogni
             ~43 ms viene letto un blocco di audio dal microfono: si calcola solo un
             livello RMS filtrato passa-basso (250 Hz) e lo si confronta con il fondo
             adattivo. Nessun audio viene registrato, salvato o trasmesso.
             Un colpo singolo equivale a un tocco sullo schermo, un colpo doppio al
-            doppio tocco. Disabilitare per risparmiare corrente o per privacy.
+            doppio tocco.
+            ATTENZIONE: verificato sul campo che un colpo di basso dagli altoparlanti
+            e' indistinguibile da un colpo sul tavolo (stesso livello, stesso spettro).
+            Per i gesti si usa quindi l'accelerometro (componente knock); questa
+            opzione resta per il futuro trigger rumore.
 
     config RV_AUDIO_KNOCK_TRACE
         bool "Traccia il picco di livello ogni 5 s (taratura soglie)"

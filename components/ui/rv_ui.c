@@ -43,11 +43,15 @@ static const char *TAG = "rv_ui";
 #define TAP_POLL_MS 25
 #define TAP_MIN_PRESS_MS 30
 
+/* Icona "Wi-Fi assente" (Font Awesome ban, 0xF05E): non presente nei simboli LVGL. */
+#define RV_SYMBOL_NO_WIFI "\xEF\x81\x9E"
+
 static lv_obj_t *s_scr_home, *s_scr_alarms, *s_scr_edit, *s_scr_night, *s_scr_settings, *s_scr_wifi, *s_scr_sensors,
     *s_scr_touch, *s_scr_ring;
 
 /* home */
-static lv_obj_t *s_lbl_time, *s_lbl_date, *s_lbl_env, *s_lbl_next, *s_lbl_status, *s_lbl_batt;
+static lv_obj_t *s_lbl_time, *s_lbl_date, *s_lbl_env, *s_lbl_next, *s_lbl_batt;
+static lv_obj_t *s_ico_bell, *s_ico_wifi, *s_ico_ntp;
 /* elenco/modifica sveglie */
 static lv_obj_t *s_list, *s_roller_h, *s_roller_m, *s_day_btn[RV_ALARM_DAYS], *s_sw_enabled, *s_lbl_edit_title,
     *s_btn_mode[2];
@@ -246,26 +250,28 @@ static void build_home(void)
     s_scr_home = lv_obj_create(NULL);
     style_screen(s_scr_home);
 
-    s_lbl_time = make_label(s_scr_home, &rv_font_48, COL_TEXT, LV_ALIGN_TOP_LEFT, 14, 16, "--:--");
-    s_lbl_date = make_label(s_scr_home, &rv_font_16, COL_DIM, LV_ALIGN_TOP_RIGHT, -14, 22, "");
-    s_lbl_env = make_label(s_scr_home, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 16, 78, "--");
-    s_lbl_status = make_label(s_scr_home, &rv_font_16, COL_DIM, LV_ALIGN_TOP_RIGHT, -14, 82, "");
+    /* ora dominante e centrata */
+    s_lbl_time = make_label(s_scr_home, &rv_font_64, COL_TEXT, LV_ALIGN_TOP_MID, 0, 2, "--:--");
+    s_lbl_date = make_label(s_scr_home, &rv_font_16, COL_DIM, LV_ALIGN_TOP_MID, 0, 90, "");
+    s_lbl_env = make_label(s_scr_home, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_MID, 0, 112, "--");
 
-    lv_obj_t *card = lv_obj_create(s_scr_home);
-    lv_obj_set_size(card, 292, 54);
-    lv_obj_align(card, LV_ALIGN_TOP_MID, 0, 108);
-    lv_obj_set_style_bg_color(card, lv_color_hex(COL_PANEL), 0);
-    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(card, 12, 0);
-    lv_obj_set_style_border_width(card, 0, 0);
-    lv_obj_set_style_pad_all(card, 8, 0);
-    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(card, on_home_alarms, LV_EVENT_CLICKED, NULL);
+    /* riga stato: campanella + ora sveglia, Wi-Fi, NTP, batteria */
+    lv_obj_t *row = lv_obj_create(s_scr_home);
+    lv_obj_set_size(row, 300, 26);
+    lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 144);
+    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(row, 0, 0);
+    lv_obj_set_style_pad_all(row, 0, 0);
+    lv_obj_set_style_pad_column(row, 12, 0);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    make_label(card, &rv_font_16, COL_DIM, LV_ALIGN_TOP_LEFT, 2, -2, rv_str.next_alarm);
-    s_lbl_next = make_label(card, &rv_font_20, COL_TEXT, LV_ALIGN_BOTTOM_LEFT, 2, 0, rv_str.no_next_alarm);
-    s_lbl_batt = make_label(card, &rv_font_16, COL_DIM, LV_ALIGN_BOTTOM_RIGHT, -2, 0, "");
+    s_ico_bell = make_label(row, &rv_icons_20, COL_ACCENT, LV_ALIGN_CENTER, 0, 0, LV_SYMBOL_BELL);
+    s_lbl_next = make_label(row, &rv_font_16, COL_TEXT, LV_ALIGN_CENTER, 0, 0, "");
+    s_ico_wifi = make_label(row, &rv_icons_20, COL_DIM, LV_ALIGN_CENTER, 0, 0, RV_SYMBOL_NO_WIFI);
+    s_ico_ntp = make_label(row, &rv_icons_20, COL_DIM, LV_ALIGN_CENTER, 0, 0, LV_SYMBOL_REFRESH);
+    s_lbl_batt = make_label(row, &rv_font_14, COL_DIM, LV_ALIGN_CENTER, 0, 0, "");
 
     lv_obj_t *btn_alarms = make_button(s_scr_home, rv_str.alarms, 140, 46, COL_PANEL_HI, on_home_alarms, NULL);
     lv_obj_align(btn_alarms, LV_ALIGN_BOTTOM_LEFT, 14, -12);
@@ -979,8 +985,8 @@ static void build_ring(void)
     lv_obj_set_style_bg_color(s_scr_ring, lv_color_hex(0x1A0A0A), 0);
 
     make_label(s_scr_ring, &rv_font_20, COL_ALARM, LV_ALIGN_TOP_MID, 0, 10, rv_str.wake_up);
-    s_ring_time = make_label(s_scr_ring, &rv_font_48, COL_TEXT, LV_ALIGN_TOP_MID, 0, 36, "00:00");
-    s_ring_days = make_label(s_scr_ring, &rv_font_16, COL_DIM, LV_ALIGN_TOP_MID, 0, 92, "");
+    s_ring_time = make_label(s_scr_ring, &rv_font_64, COL_TEXT, LV_ALIGN_TOP_MID, 0, 28, "00:00");
+    s_ring_days = make_label(s_scr_ring, &rv_font_16, COL_DIM, LV_ALIGN_TOP_MID, 0, 108, "");
 
     lv_obj_t *snooze = make_button(s_scr_ring, rv_str.snooze, 140, 64, COL_PANEL_HI, on_ring_snooze, NULL);
     lv_obj_align(snooze, LV_ALIGN_BOTTOM_LEFT, 14, -12);
@@ -1015,37 +1021,47 @@ static void update_home(void)
     rv_sensors_t sens;
     rv_sensors_get(&sens);
     if (sens.env_valid) {
-        snprintf(buf, sizeof(buf), "%.1f°C  %.0f%%", (double)display_temp(&sens), (double)sens.humidity_pct);
+        snprintf(buf, sizeof(buf), "%.1f°C   %.0f%%", (double)display_temp(&sens), (double)sens.humidity_pct);
     } else {
         snprintf(buf, sizeof(buf), "%s", rv_str.none);
     }
     lv_label_set_text(s_lbl_env, buf);
 
+    /* sveglia: solo icona (+ orario) se ce n'è una attiva */
     rv_alarm_state_t as;
     rv_alarm_get_state(&as);
-    if (as.ringing) {
-        lv_label_set_text(s_lbl_next, rv_str.wake_up);
-    } else if (as.snoozed) {
-        struct tm snz;
-        time_t t = as.snooze_until;
-        localtime_r(&t, &snz);
-        snprintf(buf, sizeof(buf), "%s %02d:%02d", rv_str.snooze, snz.tm_hour, snz.tm_min);
-        lv_label_set_text(s_lbl_next, buf);
-    } else if (as.has_next) {
-        rv_alarm_cfg_t a;
-        struct tm nx;
-        localtime_r(&as.next_at, &nx);
-        char days[48] = "";
-        if (rv_alarm_get(as.next_id, &a)) rv_alarm_days_label(&a, days, sizeof(days));
-        snprintf(buf, sizeof(buf), "%02d:%02d  %s", nx.tm_hour, nx.tm_min, days);
-        lv_label_set_text(s_lbl_next, buf);
+    bool armed = as.ringing || as.snoozed || as.has_next;
+    if (armed) {
+        lv_obj_remove_flag(s_ico_bell, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(s_lbl_next, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_text_color(s_ico_bell, lv_color_hex(as.ringing ? COL_ALARM : COL_ACCENT), 0);
+        if (as.ringing) {
+            lv_label_set_text(s_lbl_next, rv_str.wake_up);
+        } else if (as.snoozed) {
+            struct tm snz;
+            time_t t = as.snooze_until;
+            localtime_r(&t, &snz);
+            snprintf(buf, sizeof(buf), "%02d:%02d", snz.tm_hour, snz.tm_min);
+            lv_label_set_text(s_lbl_next, buf);
+        } else {
+            struct tm nx;
+            localtime_r(&as.next_at, &nx);
+            snprintf(buf, sizeof(buf), "%02d:%02d", nx.tm_hour, nx.tm_min);
+            lv_label_set_text(s_lbl_next, buf);
+        }
     } else {
-        lv_label_set_text(s_lbl_next, rv_str.no_next_alarm);
+        lv_obj_add_flag(s_ico_bell, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_lbl_next, LV_OBJ_FLAG_HIDDEN);
     }
 
-    snprintf(buf, sizeof(buf), "%s  %s", rv_net_connected() ? "Wi-Fi" : rv_str.offline,
-             rv_clock_ntp_synced() ? rv_str.ntp_ok : rv_str.ntp_wait);
-    lv_label_set_text(s_lbl_status, buf);
+    /* connettività: icona piena se OK, icona di "assente" se manca */
+    bool net = rv_net_connected();
+    lv_label_set_text(s_ico_wifi, net ? LV_SYMBOL_WIFI : RV_SYMBOL_NO_WIFI);
+    lv_obj_set_style_text_color(s_ico_wifi, lv_color_hex(net ? COL_TEXT : COL_DIM), 0);
+
+    bool ntp = rv_clock_ntp_synced();
+    lv_label_set_text(s_ico_ntp, ntp ? LV_SYMBOL_OK : LV_SYMBOL_REFRESH);
+    lv_obj_set_style_text_color(s_ico_ntp, lv_color_hex(ntp ? COL_OK : COL_DIM), 0);
 
     if (as.ringing) {
         rv_display_wake(RV_DISPLAY_ALARM_SECONDS);

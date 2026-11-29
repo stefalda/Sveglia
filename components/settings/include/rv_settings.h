@@ -15,7 +15,7 @@
 #include "esp_err.h"
 #include "rv_night.h"
 
-#define RV_SCHEMA_VERSION 5
+#define RV_SCHEMA_VERSION 6
 #define RV_TZ_LEN 48
 #define RV_SSID_LEN 32
 #define RV_PASS_LEN 64
@@ -53,19 +53,17 @@ typedef struct {
     bool presence_enabled;           /* radar LD2410C */
     uint16_t presence_timeout_s;     /* 10..3600 */
 
-    /* Correzione della temperatura SHTC3: il sensore è vicino al display e
-     * legge qualche grado in più. In decimi di °C, -100..+100 (±10,0 °C). */
-    int8_t temp_offset_dc;
+    /* Correzione della temperatura SHTC3, in decimi di °C (-100..+100).
+     * Si misurano due punti con un termometro e si interpolano:
+     *   min = correzione a luminosità 0 %   max = correzione al 100 %
+     *   corretta = grezza + min + (max - min) * luminosità/100 */
+    int8_t temp_corr_min_dc;
+    int8_t temp_corr_max_dc;
 
     /* Mappatura del touch (bit0 swap_xy, bit1 mirror_x, bit2 mirror_y).
      * Regolabile dalla schermata "Touch" senza riflashare. */
     uint8_t touch_flags;
 
-    /* Autoriscaldamento del display: quanti decimi di °C aggiunge la
-     * retroilluminazione al 100 %. La temperatura mostrata è
-     *   corretta = grezza - offset/10 - heat/10 * luminosità/100
-     * così la lettura segue la luminosità (di notte scalda meno). */
-    int8_t temp_heat_dc;
 } rv_settings_t;
 
 /** Carica le impostazioni da NVS (migrando/ripristinando se necessario). */
@@ -94,12 +92,13 @@ void rv_settings_night_summary(const rv_settings_t *s, char *buf, size_t len);
 typedef void (*rv_settings_listener_t)(void);
 void rv_settings_set_listener(rv_settings_listener_t cb);
 
-/** Aggiorna l'offset di temperatura in RAM (nessuna scrittura NVS).
- *  Serve agli aggiustamenti fini: il chiamante persiste con `rv_settings_save`. */
-esp_err_t rv_settings_set_temp_offset(int8_t dc);
+/** Aggiorna in RAM la correzione a luminosità minima / massima (nessuna scrittura NVS).
+ *  Il chiamante persiste con `rv_settings_save`. */
+esp_err_t rv_settings_set_temp_corr_min(int8_t dc);
+esp_err_t rv_settings_set_temp_corr_max(int8_t dc);
 
-/** Come sopra per il coefficiente di riscaldamento del display. */
-esp_err_t rv_settings_set_temp_heat(int8_t dc);
+/** Correzione applicata a una data luminosità (%), in decimi di °C. */
+int8_t rv_settings_temp_corr_at(const rv_settings_t *s, int brightness);
 
 /** Ritorna un errore se il campo non rispetta i range documentati. */
 esp_err_t rv_settings_validate(const rv_settings_t *s);

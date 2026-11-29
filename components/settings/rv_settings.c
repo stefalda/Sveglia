@@ -85,6 +85,26 @@ typedef struct {
     uint8_t touch_flags;
 } rv_settings_v4_t;
 
+/* Layout v5: offset + coefficiente di riscaldamento. */
+typedef struct {
+    uint32_t schema_version;
+    char tz[RV_TZ_LEN];
+    char wifi_ssid[RV_SSID_LEN + 1];
+    char wifi_pass[RV_PASS_LEN + 1];
+    uint8_t bright_day;
+    uint8_t bright_night;
+    uint16_t night_start_min[RV_NIGHT_DAYS];
+    uint16_t night_end_min[RV_NIGHT_DAYS];
+    bool auto_brightness;
+    uint8_t volume;
+    uint8_t snooze_minutes;
+    bool presence_enabled;
+    uint16_t presence_timeout_s;
+    int8_t temp_offset_dc;
+    uint8_t touch_flags;
+    int8_t temp_heat_dc;
+} rv_settings_v5_t;
+
 static rv_settings_t s_cfg;
 static SemaphoreHandle_t s_lock;
 static rv_settings_listener_t s_listener;
@@ -121,9 +141,9 @@ static void settings_defaults(rv_settings_t *s)
     s->auto_brightness = false;
     s->presence_enabled = false;
     s->presence_timeout_s = RV_DEFAULT_PRESENCE_TIMEOUT_S;
-    s->temp_offset_dc = 0;
+    s->temp_corr_min_dc = 0;
+    s->temp_corr_max_dc = -15; /* default: il display scalda ~1.5 °C al 100 % */
     s->touch_flags = (uint8_t)(RV_DEF_SWAP | RV_DEF_MX | RV_DEF_MY);
-    s->temp_heat_dc = 15; /* 1.5 °C al 100 % di retroilluminazione */
 }
 
 static uint8_t clamp_u8(int v, int lo, int hi)
@@ -154,9 +174,9 @@ esp_err_t rv_settings_validate(const rv_settings_t *s)
     if (s->volume > 100) return ESP_ERR_INVALID_ARG;
     if (s->snooze_minutes < 1 || s->snooze_minutes > 30) return ESP_ERR_INVALID_ARG;
     if (s->presence_timeout_s < 10 || s->presence_timeout_s > 3600) return ESP_ERR_INVALID_ARG;
-    if (s->temp_offset_dc < -100 || s->temp_offset_dc > 100) return ESP_ERR_INVALID_ARG;
+    if (s->temp_corr_min_dc < -100 || s->temp_corr_min_dc > 100) return ESP_ERR_INVALID_ARG;
+    if (s->temp_corr_max_dc < -100 || s->temp_corr_max_dc > 100) return ESP_ERR_INVALID_ARG;
     if (s->touch_flags & 0xF8) return ESP_ERR_INVALID_ARG;
-    if (s->temp_heat_dc < 0 || s->temp_heat_dc > 40) return ESP_ERR_INVALID_ARG;
     if (s->wifi_ssid[RV_SSID_LEN] != '\0') return ESP_ERR_INVALID_ARG;
     if (s->wifi_pass[RV_PASS_LEN] != '\0') return ESP_ERR_INVALID_ARG;
     return ESP_OK;
@@ -178,11 +198,11 @@ static void settings_sanitize(rv_settings_t *s)
     s->volume = clamp_u8(s->volume, 0, 100);
     s->snooze_minutes = clamp_u8(s->snooze_minutes, 1, 30);
     s->presence_timeout_s = clamp_u16(s->presence_timeout_s, 10, 3600);
-    if (s->temp_offset_dc < -100) s->temp_offset_dc = -100;
-    if (s->temp_offset_dc > 100) s->temp_offset_dc = 100;
+    if (s->temp_corr_min_dc < -100) s->temp_corr_min_dc = -100;
+    if (s->temp_corr_min_dc > 100) s->temp_corr_min_dc = 100;
+    if (s->temp_corr_max_dc < -100) s->temp_corr_max_dc = -100;
+    if (s->temp_corr_max_dc > 100) s->temp_corr_max_dc = 100;
     s->touch_flags &= 0x07;
-    if (s->temp_heat_dc < 0) s->temp_heat_dc = 0;
-    if (s->temp_heat_dc > 40) s->temp_heat_dc = 40;
 }
 
 /* Migrazione v1 -> v2: la fascia notte scalare diventa per-giorno. */
@@ -246,7 +266,9 @@ static void migrate_from_v3(const rv_settings_v3_t *old, rv_settings_t *out)
     out->snooze_minutes = old->snooze_minutes;
     out->presence_enabled = old->presence_enabled;
     out->presence_timeout_s = old->presence_timeout_s;
-    out->temp_offset_dc = old->temp_offset_dc;
+    /* l'offset unico del v3 equivale a una correzione costante */
+    out->temp_corr_min_dc = old->temp_offset_dc;
+    out->temp_corr_max_dc = old->temp_offset_dc;
     settings_sanitize(out);
 }
 
@@ -268,8 +290,33 @@ static void migrate_from_v4(const rv_settings_v4_t *old, rv_settings_t *out)
     out->snooze_minutes = old->snooze_minutes;
     out->presence_enabled = old->presence_enabled;
     out->presence_timeout_s = old->presence_timeout_s;
-    out->temp_offset_dc = old->temp_offset_dc;
+    out->temp_corr_min_dc = old->temp_offset_dc;
+    out->temp_corr_max_dc = old->temp_offset_dc;
     out->touch_flags = old->touch_flags;
+    settings_sanitize(out);
+}
+
+/* Migrazione v5 -> v6: corr(0%) = offset, corr(100%) = offset - heat. */
+static void migrate_from_v5(const rv_settings_v5_t *old, rv_settings_t *out)
+{
+    settings_defaults(out);
+    memcpy(out->tz, old->tz, sizeof(out->tz));
+    memcpy(out->wifi_ssid, old->wifi_ssid, sizeof(out->wifi_ssid));
+    memcpy(out->wifi_pass, old->wifi_pass, sizeof(out->wifi_pass));
+    out->bright_day = old->bright_day;
+    out->bright_night = old->bright_night;
+    for (int i = 0; i < RV_NIGHT_DAYS; i++) {
+        out->night_start_min[i] = old->night_start_min[i];
+        out->night_end_min[i] = old->night_end_min[i];
+    }
+    out->auto_brightness = old->auto_brightness;
+    out->volume = old->volume;
+    out->snooze_minutes = old->snooze_minutes;
+    out->presence_enabled = old->presence_enabled;
+    out->presence_timeout_s = old->presence_timeout_s;
+    out->touch_flags = old->touch_flags;
+    out->temp_corr_min_dc = old->temp_offset_dc;
+    out->temp_corr_max_dc = (int8_t)(old->temp_offset_dc - old->temp_heat_dc);
     settings_sanitize(out);
 }
 
@@ -294,6 +341,15 @@ static esp_err_t settings_load_from_nvs(rv_settings_t *out)
     if (version == RV_SCHEMA_VERSION) {
         if (len != sizeof(rv_settings_t)) return ESP_ERR_INVALID_SIZE;
         memcpy(out, raw, sizeof(*out));
+        return ESP_OK;
+    }
+    if (version == 5) {
+        if (len != sizeof(rv_settings_v5_t)) return ESP_ERR_INVALID_SIZE;
+        rv_settings_v5_t old;
+        memcpy(&old, raw, sizeof(old));
+        ESP_LOGI(TAG, "migrazione impostazioni v5 -> v%d", RV_SCHEMA_VERSION);
+        migrate_from_v5(&old, out);
+        (void)rv_settings_save(out);
         return ESP_OK;
     }
     if (version == 4) {
@@ -387,9 +443,9 @@ esp_err_t rv_settings_init(void)
             s_cfg = loaded;
             char night[32];
             rv_settings_night_summary(&s_cfg, night, sizeof(night));
-            ESP_LOGI(TAG, "impostazioni da NVS: schema v%u, bright %u/%u %%, vol %u, notte %s, tz %s",
+            ESP_LOGI(TAG, "impostazioni da NVS: schema v%u, bright %u/%u %%, vol %u, notte %s, corrT %+.1f/%+.1f °C",
                      (unsigned)loaded.schema_version, loaded.bright_day, loaded.bright_night, loaded.volume, night,
-                     loaded.tz);
+                     (double)loaded.temp_corr_min_dc / 10.0, (double)loaded.temp_corr_max_dc / 10.0);
             return ESP_OK;
         }
         ESP_LOGW(TAG, "impostazioni invalide in NVS: ripristino default");
@@ -405,22 +461,31 @@ esp_err_t rv_settings_init(void)
     return ESP_OK;
 }
 
-esp_err_t rv_settings_set_temp_offset(int8_t dc)
+int8_t rv_settings_temp_corr_at(const rv_settings_t *s, int brightness)
+{
+    if (!s) return 0;
+    if (brightness < 0) brightness = 0;
+    if (brightness > 100) brightness = 100;
+    int delta = (int)s->temp_corr_max_dc - (int)s->temp_corr_min_dc;
+    return (int8_t)((int)s->temp_corr_min_dc + (delta * brightness) / 100);
+}
+
+esp_err_t rv_settings_set_temp_corr_min(int8_t dc)
 {
     if (dc < -100) dc = -100;
     if (dc > 100) dc = 100;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_cfg.temp_offset_dc = dc;
+    s_cfg.temp_corr_min_dc = dc;
     xSemaphoreGive(s_lock);
     return ESP_OK;
 }
 
-esp_err_t rv_settings_set_temp_heat(int8_t dc)
+esp_err_t rv_settings_set_temp_corr_max(int8_t dc)
 {
-    if (dc < 0) dc = 0;
-    if (dc > 40) dc = 40;
+    if (dc < -100) dc = -100;
+    if (dc > 100) dc = 100;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_cfg.temp_heat_dc = dc;
+    s_cfg.temp_corr_max_dc = dc;
     xSemaphoreGive(s_lock);
     return ESP_OK;
 }

@@ -45,6 +45,8 @@ static const char *TAG = "rv_ui";
 
 /* Icona "Wi-Fi assente" (Font Awesome ban, 0xF05E): non presente nei simboli LVGL. */
 #define RV_SYMBOL_NO_WIFI "\xEF\x81\x9E"
+/* Ingranaggio (Font Awesome gear, 0xF013): per il pulsante Impostazioni. */
+#define RV_SYMBOL_GEAR "\xEF\x80\x93"
 
 static lv_obj_t *s_scr_home, *s_scr_alarms, *s_scr_edit, *s_scr_night, *s_scr_settings, *s_scr_wifi, *s_scr_sensors,
     *s_scr_touch, *s_scr_ring;
@@ -52,6 +54,9 @@ static lv_obj_t *s_scr_home, *s_scr_alarms, *s_scr_edit, *s_scr_night, *s_scr_se
 /* home */
 static lv_obj_t *s_lbl_time, *s_lbl_date, *s_lbl_env, *s_lbl_next, *s_lbl_batt;
 static lv_obj_t *s_ico_bell, *s_ico_wifi, *s_ico_ntp;
+static lv_obj_t *s_btn_alarms, *s_btn_settings;
+static uint32_t s_btn_shown_ms;
+#define HOME_BUTTONS_TIMEOUT_MS 5000
 /* elenco/modifica sveglie */
 static lv_obj_t *s_list, *s_roller_h, *s_roller_m, *s_day_btn[RV_ALARM_DAYS], *s_sw_enabled, *s_lbl_edit_title,
     *s_btn_mode[2];
@@ -119,6 +124,26 @@ static lv_obj_t *make_button(lv_obj_t *parent, const char *text, int w, int h, u
     lv_obj_set_style_text_color(l, lv_color_hex(COL_TEXT), 0);
     lv_obj_center(l);
     if (cb) lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, user_data);
+    return b;
+}
+
+static lv_obj_t *make_icon_button(lv_obj_t *parent, const char *symbol, const lv_font_t *icon_font, int size,
+                                  uint32_t bg, lv_event_cb_t cb)
+{
+    lv_obj_t *b = lv_button_create(parent);
+    lv_obj_set_size(b, size, size);
+    lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_shadow_width(b, 0, 0);
+    lv_obj_set_style_border_width(b, 0, 0);
+    lv_obj_set_style_pad_all(b, 0, 0);
+    lv_obj_t *l = lv_label_create(b);
+    lv_label_set_text(l, symbol);
+    lv_obj_set_style_text_font(l, icon_font, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(COL_TEXT), 0);
+    lv_obj_center(l);
+    if (cb) lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
     return b;
 }
 
@@ -245,20 +270,43 @@ static void on_home_settings(lv_event_t *e)
     load_screen(s_scr_settings);
 }
 
+/** I pulsanti-icona della home compaiono al tocco e si nascondono da soli. */
+static void home_buttons_show(bool show)
+{
+    if (!s_btn_alarms || !s_btn_settings) return;
+    if (show) {
+        lv_obj_remove_flag(s_btn_alarms, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(s_btn_settings, LV_OBJ_FLAG_HIDDEN);
+        s_btn_shown_ms = lv_tick_get() ? lv_tick_get() : 1;
+    } else {
+        lv_obj_add_flag(s_btn_alarms, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_btn_settings, LV_OBJ_FLAG_HIDDEN);
+        s_btn_shown_ms = 0;
+    }
+}
+
+static void on_home_tap(lv_event_t *e)
+{
+    (void)e;
+    if (lv_screen_active() != s_scr_home) return;
+    home_buttons_show(true);
+}
+
 static void build_home(void)
 {
     s_scr_home = lv_obj_create(NULL);
     style_screen(s_scr_home);
+    lv_obj_add_flag(s_scr_home, LV_OBJ_FLAG_CLICKABLE);
 
-    /* ora dominante e centrata */
-    s_lbl_time = make_label(s_scr_home, &rv_font_64, COL_TEXT, LV_ALIGN_TOP_MID, 0, 2, "--:--");
-    s_lbl_date = make_label(s_scr_home, &rv_font_16, COL_DIM, LV_ALIGN_TOP_MID, 0, 90, "");
-    s_lbl_env = make_label(s_scr_home, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_MID, 0, 112, "--");
+    /* ora dominante, centrata, con aria in alto */
+    s_lbl_time = make_label(s_scr_home, &rv_font_64, COL_TEXT, LV_ALIGN_TOP_MID, 0, 22, "--:--");
+    s_lbl_date = make_label(s_scr_home, &rv_font_16, COL_DIM, LV_ALIGN_TOP_MID, 0, 92, "");
+    s_lbl_env = make_label(s_scr_home, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_MID, 0, 116, "--");
 
     /* riga stato: campanella + ora sveglia, Wi-Fi, NTP, batteria */
     lv_obj_t *row = lv_obj_create(s_scr_home);
     lv_obj_set_size(row, 300, 26);
-    lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 144);
+    lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 146);
     lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(row, 0, 0);
     lv_obj_set_style_pad_all(row, 0, 0);
@@ -273,10 +321,14 @@ static void build_home(void)
     s_ico_ntp = make_label(row, &rv_icons_20, COL_DIM, LV_ALIGN_CENTER, 0, 0, LV_SYMBOL_REFRESH);
     s_lbl_batt = make_label(row, &rv_font_14, COL_DIM, LV_ALIGN_CENTER, 0, 0, "");
 
-    lv_obj_t *btn_alarms = make_button(s_scr_home, rv_str.alarms, 140, 46, COL_PANEL_HI, on_home_alarms, NULL);
-    lv_obj_align(btn_alarms, LV_ALIGN_BOTTOM_LEFT, 14, -12);
-    lv_obj_t *btn_settings = make_button(s_scr_home, rv_str.settings, 140, 46, COL_PANEL_HI, on_home_settings, NULL);
-    lv_obj_align(btn_settings, LV_ALIGN_BOTTOM_RIGHT, -14, -12);
+    /* pulsanti-icona: visibili solo dopo un tocco sullo schermo */
+    s_btn_alarms = make_icon_button(s_scr_home, LV_SYMBOL_BELL, &rv_icons_28, 58, COL_PANEL_HI, on_home_alarms);
+    lv_obj_align(s_btn_alarms, LV_ALIGN_BOTTOM_LEFT, 16, -8);
+    s_btn_settings = make_icon_button(s_scr_home, RV_SYMBOL_GEAR, &rv_icons_28, 58, COL_PANEL_HI, on_home_settings);
+    lv_obj_align(s_btn_settings, LV_ALIGN_BOTTOM_RIGHT, -16, -8);
+    home_buttons_show(false);
+
+    lv_obj_add_event_cb(s_scr_home, on_home_tap, LV_EVENT_CLICKED, NULL);
 }
 
 /* ---------------------------------------------------------------- elenco sveglie */
@@ -1162,6 +1214,13 @@ static void tick_cb(lv_timer_t *t)
     if (active == s_scr_settings) update_settings_info();
     else if (active == s_scr_wifi) update_wifi_status();
     else if (active == s_scr_sensors) update_sensors_screen();
+
+    /* i pulsanti-icona della home spariscono dopo 5 s o quando si cambia schermata */
+    if (active == s_scr_home) {
+        if (s_btn_shown_ms != 0 && lv_tick_get() - s_btn_shown_ms > HOME_BUTTONS_TIMEOUT_MS) home_buttons_show(false);
+    } else if (s_btn_shown_ms != 0) {
+        home_buttons_show(false);
+    }
 
     if (active == s_scr_touch) {
         lv_point_t p;

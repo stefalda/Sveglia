@@ -30,6 +30,10 @@ consumo notturno ridotto. Niente cloud, niente app: il dispositivo è autonomo.
   (default 22:00–08:00, così il weekend può essere diverso), predisposizione BH1750 e presenza radar.
 - **Schermo**: 1 tocco = acceso 10 s, doppio tocco = sempre acceso / spento; durante un allarme resta
   acceso e il primo tocco a schermo spento non preme pulsanti invisibili.
+- **Gesti dal microfono**: 1 colpo sul comodino = acceso 10 s, 2 colpi = sempre acceso / spento.
+  Rilevamento per attacco (nessuna registrazione: solo livello RMS filtrato).
+- **Diagnostica**: self-test audio acustico (tono 1 kHz in loopback col microfono) e schermate
+  Sensori/Touch per calibrare temperatura e mappatura del touch sul campo.
 - **Offline-first**: senza rete orologio (da RTC) e sveglie funzionano; Wi-Fi riconnette con backoff.
 
 ## Hardware richiesto

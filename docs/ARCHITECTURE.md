@@ -82,6 +82,28 @@ app_main
   stesso giorno (`end > start`), finestra a cavallo della mezzanotte (`end < start`, con coda mattutina
   attribuita al giorno precedente) e `start == end` = nessuna notte. È logica pura, testata su host.
 
+### Gesti dal microfono (colpi sul piano d'appoggio)
+
+Il microfono onboard (ES8311 ADC) resta in ascolto senza registrare nulla: ogni ~43 ms si legge un
+blocco, si filtra passa-basso a 250 Hz e si analizza in **4 sotto-finestre da 11 ms** cercando un
+**attacco** (salto ≥ 10 dB) con livello sopra soglia. Un urto ha un attacco netto, la sua coda e i
+rumori stazionari no: così un colpo viene contato una volta sola.
+
+| Parametro | Valore | Note |
+|---|---|---|
+| Guadagno d'ingresso in ascolto | 24 dB | 40 dB solo per il self-test |
+| Soglia | `max(−55 dBFS, fondo + 20 dB)` | fondo inseguito con filtro asimmetrico (scende rapido, sale lento) |
+| Attacco minimo | 10 dB in 11 ms | discriminante principale |
+| Refrattoria | 120 ms | blocca la coda dello stesso colpo |
+| Finestra doppio | 650 ms | sul tavolo i colpi sono più distanti dei tap |
+| Inibizioni | 450 ms dopo apertura codec, 300 ms dopo una riproduzione, tutto il tempo di sveglia/beep | |
+
+Gesti: **1 colpo** = accendi 10 s (applicato a fine finestra) · **2 colpi** = sempre acceso ⟷ spento,
+indipendente dallo stato di partenza. La decisione avviene nel task LVGL (il callback arriva dal task
+audio), con lo stesso filtro delle schermate di impostazione.
+
+Misure sul campo: fondo −77 dBFS, rumore di stanza ≤ −66 dBFS, colpi −39…−55 dBFS con attacco 17-41 dB.
+
 ### Stato dello schermo
 
 | Stato | Come ci si arriva | Comportamento |

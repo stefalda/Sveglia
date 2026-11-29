@@ -44,7 +44,7 @@ static const char *TAG = "rv_audio";
  * con un minimo assoluto prudente. */
 #define KNOCK_ABS_DBFS (-55.0f) /* soglia assoluta sul segnale filtrato */
 #define KNOCK_ONSET_DB 10.0f    /* salto richiesto in 11 ms: distingue un urto da un rumore stazionario */
-#define KNOCK_HP_HZ 800.0f      /* banda alta di confronto */
+#define KNOCK_HP_HZ 1500.0f     /* banda alta di confronto */
 #define KNOCK_LF_DOMINANCE_DB 8.0f /* un urto sul tavolo è quasi tutto in bassa frequenza */
 #define KNOCK_SUB 4             /* sotto-finestre per chunk (~11 ms ciascuna) */
 #define KNOCK_MON_GAIN_DB 24.0f /* guadagno d'ingresso in ascolto (meno rumore) */
@@ -347,8 +347,11 @@ static void knock_process(float db, float sub_db, float onset_db, float hf_db)
     /* Inseguitore asimmetrico del fondo: scende in fretta verso i valori bassi e
      * sale lentamente. Così segue ronzio e rumore stazionario (che restano
      * costanti) ma non viene trascinato su da un colpo, che dura 1-2 chunk. */
-    if (db < s_floor_db) s_floor_db = 0.85f * s_floor_db + 0.15f * db;
-    else s_floor_db = 0.997f * s_floor_db + 0.003f * db;
+    /* Scende in fretta verso il silenzio, sale lentissimo (costante ~6 min):
+     * così un rumore continuo (musica, TV, ventola) NON alza la soglia, che
+     * altrimenti finirebbe sopra il livello dei colpi. */
+    if (db < s_floor_db) s_floor_db = 0.70f * s_floor_db + 0.30f * db;
+    else s_floor_db = 0.9997f * s_floor_db + 0.0003f * db;
     if (s_floor_db < -95.0f) s_floor_db = -95.0f;
     if (s_floor_db > -20.0f) s_floor_db = -20.0f;
 

@@ -23,7 +23,10 @@ menu "Radiosveglia — display e touch"
 
     config RV_TOUCH_MIRROR_Y
         bool "Touch: specchia Y"
-        default n
+        default y
+        help
+            Con la trasformazione del driver (specchio PRIMA dello scambio), questo
+            flag specchia l'asse X finale: e' quello che serve su questo pannello.
         help
             Se il tocco risulta sfasato rispetto al disegno, provare le
             combinazioni di questi tre flag senza toccare il codice.

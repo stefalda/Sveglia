@@ -35,6 +35,19 @@ static const char *TAG = "rv_audio";
 #define ST_PASS_MIN_SIGNAL_DBFS (-45.0f)
 #define RV_AUDIO_IN_GAIN_DB 40.0f
 
+/* Rilevamento colpi sul piano d'appoggio: il colpo arriva al microfono come
+ * impulso a bassa frequenza, quindi si filtra passa-basso e si confronta il
+ * livello con il fondo adattivo. */
+#define KNOCK_LP_HZ 250.0f
+#define KNOCK_ABS_DBFS (-35.0f) /* soglia assoluta sul segnale filtrato */
+#define KNOCK_MON_GAIN_DB 24.0f /* guadagno d'ingresso in ascolto (meno rumore) */
+#define KNOCK_ST_G_DB 40.0f     /* guadagno d'ingresso per il self-test */
+#define KNOCK_MARGIN_DB 10.0f   /* sopra il fondo di rumore */
+#define KNOCK_REFRACTORY_MS 200 /* isola la coda dello stesso colpo */
+#define KNOCK_DOUBLE_MS 450     /* finestra per il colpo doppio (come il touch) */
+#define KNOCK_OPEN_GRACE_MS 450 /* assestamento dopo l'apertura del codec */
+#define KNOCK_TAIL_GRACE_MS 300 /* coda della riproduzione (beep, sveglia) */
+
 #define FREQ_A 880.0f
 #define FREQ_B 660.0f
 /* Fondo scala del tono: 0.85 lascia margine per non clippare prima dell'amplificatore. */
@@ -45,6 +58,8 @@ typedef enum { MODE_IDLE = 0, MODE_ALARM, MODE_BEEP, MODE_SELFTEST } audio_mode_
 static TaskHandle_t s_task;
 static esp_codec_dev_handle_t s_codec;
 static bool s_output_open;
+static bool s_pa_on;
+static int s_in_gain_set = -1000;
 
 static volatile bool s_playing;
 static volatile bool s_stop_req;
@@ -56,6 +71,19 @@ static volatile uint8_t s_cur_vol;
 
 static int16_t s_pcm[CHUNK_FRAMES * RV_AUDIO_CHANNELS];
 static int16_t s_mic[CHUNK_FRAMES * RV_AUDIO_CHANNELS];
+
+/* stato monitoraggio colpi */
+static volatile bool s_monitor;
+static rv_audio_knock_cb_t s_knock_cb;
+static float s_lp;         /* stato del filtro passa-basso */
+static float s_floor_db = -60.0f;
+static uint32_t s_knock_last_ms;
+static uint32_t s_knock_first_ms;
+static int s_knock_count;
+static bool s_mon_ready;           /* codec già assestato per l'ascolto */
+static float s_peak_db = -120.0f;
+static uint32_t s_peak_chunks;
+static uint32_t s_mon_grace_until; /* fino a questo istante si ignora tutto */
 
 /* stato self-test */
 static rv_audio_selftest_report_t s_st;
@@ -71,37 +99,57 @@ static void output_close(void)
     if (!s_output_open) return;
     ESP_LOGI(TAG, "uscita chiusa (PA off)");
     (void)bsp_board_pa_set(false);
+    s_pa_on = false;
     (void)esp_codec_dev_close(s_codec);
     s_output_open = false;
+    s_mon_ready = false;
 }
 
-static esp_err_t output_open(void)
+static void set_in_gain(float db)
 {
-    if (s_output_open) return ESP_OK;
-    if (!s_codec) return ESP_ERR_INVALID_STATE;
+    if ((int)db == s_in_gain_set) return;
+    if (esp_codec_dev_set_in_gain(s_codec, db) == ESP_CODEC_DEV_OK) s_in_gain_set = (int)db;
+}
 
-    esp_codec_dev_sample_info_t fs = {
-        .sample_rate = RV_AUDIO_RATE,
-        .channel = RV_AUDIO_CHANNELS,
-        .bits_per_sample = 16,
-    };
-    int ret = esp_codec_dev_open(s_codec, &fs);
-    if (ret != ESP_CODEC_DEV_OK) {
-        ESP_LOGE(TAG, "apertura codec fallita (%d)", ret);
-        return ESP_FAIL;
-    }
+static esp_err_t codec_open(bool with_pa)
+{
+    if (!s_codec) return ESP_ERR_INVALID_STATE;
+    if (!s_output_open) {
+
+        esp_codec_dev_sample_info_t fs = {
+            .sample_rate = RV_AUDIO_RATE,
+            .channel = RV_AUDIO_CHANNELS,
+            .bits_per_sample = 16,
+        };
+        int ret = esp_codec_dev_open(s_codec, &fs);
+        if (ret != ESP_CODEC_DEV_OK) {
+            ESP_LOGE(TAG, "apertura codec fallita (%d)", ret);
+            return ESP_FAIL;
+        }
     (void)esp_codec_dev_set_out_vol(s_codec, RV_AUDIO_CODEC_VOLUME);
-    (void)esp_codec_dev_set_in_gain(s_codec, RV_AUDIO_IN_GAIN_DB);
-    (void)esp_codec_dev_set_out_mute(s_codec, false);
-    esp_err_t err = bsp_board_pa_set(true);
-    ESP_LOGI(TAG, "uscita aperta: %d Hz, %d ch, vol codec %d, PA %s", RV_AUDIO_RATE, RV_AUDIO_CHANNELS,
-             RV_AUDIO_CODEC_VOLUME, err == ESP_OK ? "ON (EXIO3)" : "OFF");
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "PA enable fallito: %s", esp_err_to_name(err));
-        (void)esp_codec_dev_close(s_codec);
-        return err;
+    s_in_gain_set = -1000; /* da riapplicare */
+        (void)esp_codec_dev_set_out_mute(s_codec, false);
+        s_output_open = true;
+        s_in_gain_set = -1000;
+        ESP_LOGI(TAG, "codec aperto (%d Hz, %d ch, vol %d)", RV_AUDIO_RATE, RV_AUDIO_CHANNELS, RV_AUDIO_CODEC_VOLUME);
     }
-    s_output_open = true;
+
+    set_in_gain(with_pa ? KNOCK_ST_G_DB : KNOCK_MON_GAIN_DB);
+
+    if (with_pa && !s_pa_on) {
+        esp_err_t err = bsp_board_pa_set(true);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "PA enable fallito: %s", esp_err_to_name(err));
+            output_close();
+            return err;
+        }
+        s_pa_on = true;
+        ESP_LOGI(TAG, "PA ON (EXIO3)");
+    } else if (!with_pa && s_pa_on) {
+        (void)bsp_board_pa_set(false);
+        s_pa_on = false;
+        ESP_LOGI(TAG, "PA off");
+    }
     return ESP_OK;
 }
 
@@ -225,6 +273,93 @@ static void selftest_step(void)
     }
 }
 
+/** Livello RMS filtrato del chunk letto dal microfono. */
+static float knock_level_db(int frames)
+{
+    /* passa-basso del primo ordine: un colpo sul tavolo è energia a bassa frequenza */
+    const float w = 2.0f * (float)M_PI * KNOCK_LP_HZ / (float)RV_AUDIO_RATE;
+    const float a = w / (1.0f + w);
+    double sum = 0.0;
+    for (int i = 0; i < frames; i++) {
+        const float x = (float)s_mic[i * RV_AUDIO_CHANNELS];
+        s_lp += a * (x - s_lp);
+        sum += (double)s_lp * s_lp;
+    }
+    return dbfs_from_sum(sum, (uint32_t)frames);
+}
+
+static uint32_t now_ms(void)
+{
+    return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+}
+
+static void knock_process(float db)
+{
+    const uint32_t now = now_ms();
+
+    /* Inseguitore asimmetrico del fondo: scende in fretta verso i valori bassi e
+     * sale lentamente. Così segue ronzio e rumore stazionario (che restano
+     * costanti) ma non viene trascinato su da un colpo, che dura 1-2 chunk. */
+    if (db < s_floor_db) s_floor_db = 0.85f * s_floor_db + 0.15f * db;
+    else s_floor_db = 0.997f * s_floor_db + 0.003f * db;
+    if (s_floor_db < -95.0f) s_floor_db = -95.0f;
+    if (s_floor_db > -20.0f) s_floor_db = -20.0f;
+
+    const bool above = db > (s_floor_db + KNOCK_MARGIN_DB) && db > KNOCK_ABS_DBFS;
+
+    if (above && (now - s_knock_last_ms) >= KNOCK_REFRACTORY_MS) {
+        s_knock_last_ms = now;
+        const bool is_second = (s_knock_count > 0) && ((now - s_knock_first_ms) <= KNOCK_DOUBLE_MS);
+        ESP_LOGI(TAG, "colpo: %.1f dBFS (fondo %.1f dBFS)%s", (double)db, (double)s_floor_db,
+                 is_second ? " -> doppio" : "");
+        if (is_second) {
+            s_knock_count = 0;
+            if (s_knock_cb) s_knock_cb(2);
+        } else {
+            s_knock_count = 1;
+            s_knock_first_ms = now;
+            if (s_knock_cb) s_knock_cb(1);
+        }
+    }
+}
+
+/** Un passo di ascolto: codec aperto senza PA, legge un chunk e cerca colpi. */
+static void monitor_step(void)
+{
+    if (s_playing) return; /* la sveglia/il beep sta suonando: non ascoltare */
+    if (codec_open(false) != ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(500));
+        return;
+    }
+    if (!s_mon_ready) {
+        /* l'apertura del codec produce un transiente: si aspetta che si assesti */
+        s_mon_ready = true;
+        s_mon_grace_until = now_ms() + KNOCK_OPEN_GRACE_MS;
+        s_lp = 0.0f;
+        s_floor_db = -60.0f;
+        s_knock_count = 0;
+    }
+    const size_t want = CHUNK_FRAMES * RV_AUDIO_CHANNELS * sizeof(int16_t);
+    if (esp_codec_dev_read(s_codec, s_mic, (int)want) != ESP_CODEC_DEV_OK) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+        return;
+    }
+    if (s_playing) return;                    /* partita la riproduzione durante la lettura */
+    if (now_ms() < s_mon_grace_until) return; /* assestamento / coda */
+
+    const float db = knock_level_db(CHUNK_FRAMES);
+#if CONFIG_RV_AUDIO_KNOCK_TRACE
+    if (db > s_peak_db) s_peak_db = db;
+    if (++s_peak_chunks >= (5000 / 43)) { /* ~5 s */
+        ESP_LOGI(TAG, "livello: picco %.1f dBFS, fondo %.1f dBFS, soglia %.1f dBFS", (double)s_peak_db,
+                 (double)s_floor_db, (double)fmaxf(KNOCK_ABS_DBFS, s_floor_db + KNOCK_MARGIN_DB));
+        s_peak_db = -120.0f;
+        s_peak_chunks = 0;
+    }
+#endif
+    knock_process(db);
+}
+
 static bool pattern_finished(void)
 {
     if (s_mode == MODE_BEEP) return s_frames >= TEST_BEEP_FRAMES;
@@ -235,37 +370,43 @@ static void audio_task(void *arg)
 {
     (void)arg;
     for (;;) {
-        if (!s_playing) {
-            output_close();
-            s_cur_vol = 0;
-            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-            continue;
-        }
-        if (output_open() != ESP_OK) {
-            s_playing = false;
+        if (s_playing) {
+            if (codec_open(true) != ESP_OK) {
+                s_playing = false;
+                continue;
+            }
+            if (s_mode == MODE_SELFTEST) {
+                selftest_step();
+                continue;
+            }
+
+            int frames = CHUNK_FRAMES;
+            if (s_mode == MODE_BEEP && s_frames + (uint32_t)frames > TEST_BEEP_FRAMES) {
+                frames = (int)(TEST_BEEP_FRAMES - s_frames);
+            }
+            if (frames <= 0) frames = 1;
+
+            fill_chunk(s_pcm, frames);
+            int ret = esp_codec_dev_write(s_codec, s_pcm, frames * RV_AUDIO_CHANNELS * (int)sizeof(int16_t));
+            if (ret != ESP_CODEC_DEV_OK) {
+                ESP_LOGW(TAG, "write codec fallita (%d): stop", ret);
+                s_playing = false;
+                s_mon_grace_until = now_ms() + KNOCK_TAIL_GRACE_MS;
+            } else if (s_stop_req || pattern_finished()) {
+                s_playing = false;
+                s_mon_grace_until = now_ms() + KNOCK_TAIL_GRACE_MS;
+            }
             continue;
         }
 
-        if (s_mode == MODE_SELFTEST) {
-            selftest_step();
+        if (s_monitor) {
+            monitor_step(); /* ascolto colpi: codec aperto, PA spento, nessuna registrazione */
             continue;
         }
 
-        int frames = CHUNK_FRAMES;
-        if (s_mode == MODE_BEEP && s_frames + (uint32_t)frames > TEST_BEEP_FRAMES) {
-            frames = (int)(TEST_BEEP_FRAMES - s_frames);
-        }
-        if (frames <= 0) frames = 1;
-
-        fill_chunk(s_pcm, frames);
-        int ret = esp_codec_dev_write(s_codec, s_pcm, frames * RV_AUDIO_CHANNELS * (int)sizeof(int16_t));
-        if (ret != ESP_CODEC_DEV_OK) {
-            ESP_LOGW(TAG, "write codec fallita (%d): stop", ret);
-            s_playing = false;
-            continue;
-        }
-
-        if (s_stop_req || pattern_finished()) s_playing = false;
+        output_close();
+        s_cur_vol = 0;
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     }
 }
 
@@ -302,6 +443,20 @@ static esp_err_t start(audio_mode_t mode, uint8_t volume, uint32_t ramp_ms)
     s_stop_req = false;
     s_playing = true;
     xTaskNotifyGive(s_task);
+    return ESP_OK;
+}
+
+void rv_audio_set_knock_cb(rv_audio_knock_cb_t cb)
+{
+    s_knock_cb = cb;
+}
+
+esp_err_t rv_audio_monitor_enable(bool enable)
+{
+    if (!s_task) return ESP_ERR_INVALID_STATE;
+    s_monitor = enable;
+    ESP_LOGI(TAG, "ascolto colpi %s", enable ? "attivo" : "disattivo");
+    if (enable) xTaskNotifyGive(s_task);
     return ESP_OK;
 }
 

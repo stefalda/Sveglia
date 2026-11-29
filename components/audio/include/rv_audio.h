@@ -60,3 +60,20 @@ esp_err_t rv_audio_selftest(uint8_t volume);
 
 /** Esito dell'ultimo self-test (aggiornato in background). */
 void rv_audio_selftest_report(rv_audio_selftest_report_t *out);
+
+/* ---------------------------------------------------------------- colpi sul tavolo */
+
+/**
+ * Callback invocata quando viene rilevato un colpo sul piano d'appoggio:
+ * `knocks` = 1 (colpo singolo) oppure 2 (secondo colpo entro la finestra).
+ * Eseguita dal task audio: non chiamare LVGL da qui.
+ */
+typedef void (*rv_audio_knock_cb_t)(int knocks);
+void rv_audio_set_knock_cb(rv_audio_knock_cb_t cb);
+
+/**
+ * Attiva/disattiva l'ascolto continuo per i colpi. Con l'ascolto attivo il
+ * codec resta aperto (amplificatore spento) e vengono letti ~43 ms di audio per
+ * volta: si calcola solo un livello RMS filtrato, nulla viene registrato.
+ */
+esp_err_t rv_audio_monitor_enable(bool enable);

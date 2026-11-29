@@ -227,6 +227,15 @@ static void sync_wake_layer(void)
 
 /* ---------------------------------------------------------------- gesti tocco */
 
+/* Colpo sul tavolo rilevato dal task audio: viene applicato nel task LVGL,
+ * dove è sicuro chiamare lv_screen_active(). */
+static volatile int s_pending_knock;
+
+static void on_knock(int knocks)
+{
+    s_pending_knock = knocks;
+}
+
 static bool s_pressed_prev;
 static uint32_t s_press_start_ms;
 static uint32_t s_last_tap_ms;
@@ -234,6 +243,25 @@ static uint32_t s_last_tap_ms;
 static void tap_poll_cb(lv_timer_t *t)
 {
     (void)t;
+
+    /* colpo sul comodino: stessa semantica del touch */
+    const int knocks = s_pending_knock;
+    if (knocks) {
+        s_pending_knock = 0;
+        if (knocks >= 2) {
+            const bool allowed = !rv_display_is_on() || (lv_screen_active() == s_scr_home);
+            if (allowed) {
+                ESP_LOGI(TAG, "colpo doppio sul tavolo");
+                rv_display_double_tap();
+            } else {
+                ESP_LOGI(TAG, "colpo doppio ignorato (schermata di impostazione)");
+            }
+        } else {
+            ESP_LOGI(TAG, "colpo sul tavolo: schermo acceso 10 s");
+            rv_display_tap();
+        }
+    }
+
     lv_indev_t *indev = lv_indev_get_next(NULL);
     if (!indev) return;
 
@@ -1469,6 +1497,11 @@ esp_err_t rv_ui_init(void)
     sync_wake_layer();
     lv_timer_create(tick_cb, 250, NULL);
     lv_timer_create(tap_poll_cb, TAP_POLL_MS, NULL);
+
+#if CONFIG_RV_AUDIO_KNOCK
+    rv_audio_set_knock_cb(on_knock);
+    if (rv_audio_monitor_enable(true) == ESP_OK) ESP_LOGI(TAG, "colpi sul tavolo: ascolto attivo");
+#endif
 
     bsp_display_unlock();
     ESP_LOGI(TAG, "UI pronta (%dx%d, tema scuro, font Latin-1)", SCR_W, SCR_H);

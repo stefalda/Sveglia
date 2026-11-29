@@ -61,15 +61,18 @@ def digital():
 
 
 def classic():
-    """Sveglia classica: due toni alternati con tremolo, ciclo 1 s."""
-    n = int(RATE * 1.0)
+    """Sveglia meccanica: trillo (due armoniche + tremolo) con pause, senza salti
+    di fase: ogni burst ha fade-in/out e la pausa è silenzio, così non ci sono click."""
     out = []
-    for i in range(n):
-        t = i / RATE
-        trem = 0.5 + 0.5 * math.sin(2 * math.pi * 18 * t)
-        f = 880 if int(t * 8) % 2 == 0 else 660
-        fade = min(1.0, t / 0.01, (1.0 - t) / 0.01)
-        out.append(0.42 * fade * trem * math.sin(2 * math.pi * f * t))
+    for _ in range(2):                      # due "trilli" per ciclo da 1.2 s
+        n = int(RATE * 0.4)
+        for i in range(n):
+            t = i / RATE
+            fade = min(1.0, t / 0.020, (n / RATE - t) / 0.020)   # 20 ms: niente click
+            trem = 0.65 + 0.35 * math.sin(2 * math.pi * 20 * t)  # tremolo meccanico
+            wave = 0.6 * math.sin(2 * math.pi * 880 * t) + 0.25 * math.sin(2 * math.pi * 1320 * t)
+            out.append(0.5 * fade * trem * wave)
+        out += [0.0] * int(RATE * 0.2)      # pausa fra i trilli
     return out
 
 

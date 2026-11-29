@@ -500,6 +500,14 @@ static void rebuild_alarm_list(void)
 
 /* ---------------------------------------------------------------- modifica sveglia */
 
+/** Ferma l'anteprima della suoneria, senza toccare una sveglia in corso. */
+static void stop_preview(void)
+{
+    rv_alarm_state_t st;
+    rv_alarm_get_state(&st);
+    if (!st.ringing) (void)rv_audio_stop();
+}
+
 static void tone_refresh(void)
 {
     char buf[48];
@@ -514,8 +522,8 @@ static void on_tone_cycle(lv_event_t *e)
     if (count <= 0) return;
     s_edit_cfg.tone_id = (uint8_t)((s_edit_cfg.tone_id + 1) % count);
     tone_refresh();
-    /* anteprima: la suoneria scelta parte subito a basso volume */
-    (void)rv_audio_play_alarm_tone(s_edit_cfg.tone_id, 40, 0);
+    /* anteprima: una sola passata, max 3 s (non deve mai restare in loop) */
+    (void)rv_audio_preview_tone(s_edit_cfg.tone_id, 45);
 }
 
 static void update_edit_mode_ui(void)
@@ -598,12 +606,14 @@ static void on_edit_save(lv_event_t *e)
     uint32_t id = 0;
     esp_err_t err = rv_alarm_upsert(&cfg, &id);
     if (err != ESP_OK) ESP_LOGW(TAG, "salvataggio sveglia: %s", esp_err_to_name(err));
+    stop_preview();
     show_alarms();
 }
 
 static void on_edit_delete(lv_event_t *e)
 {
     (void)e;
+    stop_preview();
     if (s_edit_cfg.id) (void)rv_alarm_delete(s_edit_cfg.id);
     show_alarms();
 }
@@ -611,6 +621,7 @@ static void on_edit_delete(lv_event_t *e)
 static void on_edit_back(lv_event_t *e)
 {
     (void)e;
+    stop_preview(); /* ferma l'eventuale anteprima */
     show_alarms();
 }
 

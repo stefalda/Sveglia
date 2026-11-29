@@ -77,6 +77,9 @@ typedef struct {
 } wav_stream_t;
 
 static wav_stream_t s_wav;
+static bool s_wav_loop;   /* la sveglia loopa, l'anteprima no */
+static bool s_wav_done;   /* fine del file (in modalità non-loop) */
+static uint32_t s_wav_max_frames; /* limite per l'anteprima (0 = nessuno) */
 
 static TaskHandle_t s_task;
 static esp_codec_dev_handle_t s_codec;
@@ -524,10 +527,18 @@ static void fill_chunk_file(int frames)
     for (int i = 0; i < frames; i++) {
         int16_t v = 0;
         if (s_wav.len >= frame_bytes) {
-            if (s_wav.pos + frame_bytes > s_wav.len) s_wav.pos = 0; /* loop */
-            const uint8_t *p = s_wav.pcm + s_wav.pos;
-            v = (int16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
-            s_wav.pos += frame_bytes;
+            if (s_wav.pos + frame_bytes > s_wav.len) {
+                if (s_wav_loop) {
+                    s_wav.pos = 0;
+                } else {
+                    s_wav_done = true; /* anteprima: una sola passata */
+                }
+            }
+            if (!s_wav_done) {
+                const uint8_t *p = s_wav.pcm + s_wav.pos;
+                v = (int16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+                s_wav.pos += frame_bytes;
+            }
         }
 
         /* rampa di volume come per il bip sintetico */
@@ -576,7 +587,8 @@ static void audio_task(void *arg)
                     ESP_CODEC_DEV_OK) {
                     ESP_LOGW(TAG, "write codec fallita: stop");
                     s_playing = false;
-                } else if (s_stop_req) {
+                } else if (s_stop_req || s_wav_done ||
+                           (s_wav_max_frames && s_frames >= s_wav_max_frames)) {
                     s_playing = false;
                 }
                 continue;
@@ -642,6 +654,7 @@ static esp_err_t start(audio_mode_t mode, uint8_t volume, uint32_t ramp_ms)
     s_frames = 0;
     s_phase = 0.0f;
     s_cur_vol = s_start_vol;
+    s_wav_done = false;
     s_stop_req = false;
     s_playing = true;
     xTaskNotifyGive(s_task);
@@ -688,6 +701,20 @@ void rv_audio_selftest_report(rv_audio_selftest_report_t *out)
     *out = s_st;
 }
 
+esp_err_t rv_audio_preview_tone(uint8_t tone_id, uint8_t volume)
+{
+    const rv_sound_t *snd = (tone_id == 0) ? NULL : sound_for_id(tone_id);
+    if (!snd) return rv_audio_test_beep(volume); /* bip: una passata per definizione */
+
+    if (!wav_parse(snd->data, snd->len, &s_wav) || s_wav.rate != RV_AUDIO_RATE) {
+        return rv_audio_test_beep(volume);
+    }
+    s_wav_loop = false;
+    s_wav_max_frames = 3 * RV_AUDIO_RATE; /* max 3 s di anteprima */
+    ESP_LOGI(TAG, "anteprima \"%s\" (una passata)", snd->name);
+    return start(MODE_FILE, volume, 0);
+}
+
 const char *rv_audio_tone_name(uint8_t tone_id)
 {
     if (tone_id == 0) return "Bip";
@@ -711,6 +738,8 @@ esp_err_t rv_audio_play_alarm_tone(uint8_t tone_id, uint8_t volume, uint32_t ram
     }
     ESP_LOGI(TAG, "suoneria \"%s\": %.1f s, %u ch", snd->name,
              (double)s_wav.len / (double)(s_wav.channels * 2 * RV_AUDIO_RATE), (unsigned)s_wav.channels);
+    s_wav_loop = true;
+    s_wav_max_frames = 0;
     return start(MODE_FILE, volume, ramp_ms);
 }
 

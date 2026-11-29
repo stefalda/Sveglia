@@ -29,6 +29,12 @@ esp_err_t rv_audio_play_alarm(uint8_t volume, uint32_t ramp_ms);
  */
 esp_err_t rv_audio_play_alarm_tone(uint8_t tone_id, uint8_t volume, uint32_t ramp_ms);
 
+/**
+ * Anteprima di una suoneria: una sola passata, max 3 s, poi si ferma.
+ * Usata dal selettore della UI (non deve mai restare in loop).
+ */
+esp_err_t rv_audio_preview_tone(uint8_t tone_id, uint8_t volume);
+
 /** Nome della suoneria per l'id (per la UI). */
 const char *rv_audio_tone_name(uint8_t tone_id);
 

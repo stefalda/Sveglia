@@ -1073,10 +1073,11 @@ static void build_settings(void)
     lv_obj_align(b_audio, LV_ALIGN_TOP_RIGHT, -12, 104);
     lv_obj_t *b_sens = make_button(s_scr_settings, rv_str.sensors, 108, 28, COL_PANEL_HI, on_settings_sensors, NULL);
     lv_obj_align(b_sens, LV_ALIGN_TOP_RIGHT, -12, 138);
-    lv_obj_t *b_info = make_button(s_scr_settings, rv_str.info, 108, 30, COL_PANEL_HI, on_settings_info, NULL);
-    lv_obj_align(b_info, LV_ALIGN_TOP_RIGHT, -12, 174);
-    lv_obj_t *b_disp = make_button(s_scr_settings, rv_str.display, 108, 28, COL_PANEL_HI, on_settings_display, NULL);
-    lv_obj_align(b_disp, LV_ALIGN_TOP_RIGHT, -12, 208);
+    lv_obj_t *b_disp = make_button(s_scr_settings, rv_str.display, 108, 30, COL_PANEL_HI, on_settings_display, NULL);
+    lv_obj_align(b_disp, LV_ALIGN_TOP_RIGHT, -12, 174);
+    /* Info sempre in fondo */
+    lv_obj_t *b_info = make_button(s_scr_settings, rv_str.info, 108, 28, COL_PANEL_HI, on_settings_info, NULL);
+    lv_obj_align(b_info, LV_ALIGN_TOP_RIGHT, -12, 208);
 }
 
 /* ---------------------------------------------------------------- info */

@@ -53,6 +53,15 @@ typedef struct {
     const char *temp_corr_min;
     const char *temp_corr_max;
     const char *temp_measured;
+    const char *at_idle;
+    const char *at_running;
+    const char *at_pass;
+    const char *at_fail;
+    const char *at_busy;
+    const char *at_signal;
+    const char *at_floor;
+    const char *at_retest;
+    const char *at_hint;
     const char *rtc_ok;
     const char *rtc_missing;
     const char *scan;

@@ -33,3 +33,30 @@ bool rv_audio_is_playing(void);
 
 /** Volume corrente applicato (per diagnostica/UI). */
 uint8_t rv_audio_current_volume(void);
+
+/* ---------------------------------------------------------------- self-test */
+
+typedef enum {
+    RV_AUDIO_ST_IDLE = 0,
+    RV_AUDIO_ST_RUNNING,
+    RV_AUDIO_ST_PASS,
+    RV_AUDIO_ST_FAIL,
+} rv_audio_selftest_state_t;
+
+typedef struct {
+    rv_audio_selftest_state_t state;
+    float signal_dbfs; /* livello del tono captato dal microfono */
+    float floor_dbfs;  /* fondo (silenzio) misurato prima del tono */
+    float delta_db;
+} rv_audio_selftest_report_t;
+
+/**
+ * Test acustico in loopback: riproduce un tono a 1 kHz e legge il livello dal
+ * microfono onboard. Verifica insieme amplificatore, speaker e microfono.
+ * Dura ~1,5 s e non registra nulla. Ritorna ESP_ERR_INVALID_STATE se l'audio
+ * è già occupato (sveglia in corso).
+ */
+esp_err_t rv_audio_selftest(uint8_t volume);
+
+/** Esito dell'ultimo self-test (aggiornato in background). */
+void rv_audio_selftest_report(rv_audio_selftest_report_t *out);

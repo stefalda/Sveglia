@@ -25,12 +25,22 @@ static const char *TAG = "rv_audio";
 #define BEEP_HALF_FRAMES (BEEP_ON_FRAMES / 2)
 #define TEST_BEEP_FRAMES (RV_AUDIO_RATE / 2)
 
+/* self-test: tono 1 kHz, ~340 ms di fondo poi ~1 s di tono */
+#define ST_FREQ 1000.0f
+#define ST_FLOOR_CHUNKS 8
+#define ST_TONE_CHUNKS 26
+#define ST_SKIP_FLOOR 4 /* ignora il primo tratto (assestamento) */
+#define ST_SKIP_TONE 3
+#define ST_PASS_MIN_DELTA_DB 10.0f
+#define ST_PASS_MIN_SIGNAL_DBFS (-45.0f)
+#define RV_AUDIO_IN_GAIN_DB 40.0f
+
 #define FREQ_A 880.0f
 #define FREQ_B 660.0f
 /* Fondo scala del tono: 0.85 lascia margine per non clippare prima dell'amplificatore. */
 #define AMPLITUDE 0.85f
 
-typedef enum { MODE_IDLE = 0, MODE_ALARM, MODE_BEEP } audio_mode_t;
+typedef enum { MODE_IDLE = 0, MODE_ALARM, MODE_BEEP, MODE_SELFTEST } audio_mode_t;
 
 static TaskHandle_t s_task;
 static esp_codec_dev_handle_t s_codec;
@@ -45,6 +55,14 @@ static volatile uint32_t s_start_vol;
 static volatile uint8_t s_cur_vol;
 
 static int16_t s_pcm[CHUNK_FRAMES * RV_AUDIO_CHANNELS];
+static int16_t s_mic[CHUNK_FRAMES * RV_AUDIO_CHANNELS];
+
+/* stato self-test */
+static rv_audio_selftest_report_t s_st;
+static int s_st_chunk;
+static float s_st_phase;
+static double s_st_sum_floor, s_st_sum_tone;
+static uint32_t s_st_n_floor, s_st_n_tone;
 static float s_phase;
 static uint32_t s_frames;
 
@@ -73,6 +91,7 @@ static esp_err_t output_open(void)
         return ESP_FAIL;
     }
     (void)esp_codec_dev_set_out_vol(s_codec, RV_AUDIO_CODEC_VOLUME);
+    (void)esp_codec_dev_set_in_gain(s_codec, RV_AUDIO_IN_GAIN_DB);
     (void)esp_codec_dev_set_out_mute(s_codec, false);
     esp_err_t err = bsp_board_pa_set(true);
     ESP_LOGI(TAG, "uscita aperta: %d Hz, %d ch, vol codec %d, PA %s", RV_AUDIO_RATE, RV_AUDIO_CHANNELS,
@@ -147,6 +166,65 @@ static void fill_chunk(int16_t *dst, int frames)
     }
 }
 
+static float dbfs_from_sum(double sum, uint32_t n)
+{
+    if (n == 0 || sum <= 0.0) return -120.0f;
+    double rms = sqrt(sum / (double)n);
+    return (float)(20.0 * log10(rms / 32768.0));
+}
+
+/** Un passo del self-test: scrive un chunk (silenzio o tono) e ne legge uno. */
+static void selftest_step(void)
+{
+    const bool tone = s_st_chunk >= ST_FLOOR_CHUNKS;
+    const int frames = CHUNK_FRAMES;
+
+    for (int i = 0; i < frames; i++) {
+        float v = 0.0f;
+        if (tone) {
+            s_st_phase += 2.0f * (float)M_PI * ST_FREQ / (float)RV_AUDIO_RATE;
+            if (s_st_phase > 2.0f * (float)M_PI) s_st_phase -= 2.0f * (float)M_PI;
+            v = 0.6f * sinf(s_st_phase);
+        }
+        const int16_t s16 = (int16_t)(v * 32767.0f);
+        s_pcm[i * RV_AUDIO_CHANNELS] = s16;
+        s_pcm[i * RV_AUDIO_CHANNELS + 1] = s16;
+    }
+
+    (void)esp_codec_dev_write(s_codec, s_pcm, frames * RV_AUDIO_CHANNELS * (int)sizeof(int16_t));
+
+    const int idx = s_st_chunk;
+    s_st_chunk++;
+
+    /* il microfono sente il chunk precedente: l'offset di latenza è assorbito
+     * dai chunk iniziali scartati in ciascuna fase */
+    if (esp_codec_dev_read(s_codec, s_mic, frames * RV_AUDIO_CHANNELS * (int)sizeof(int16_t)) == ESP_CODEC_DEV_OK) {
+        for (int i = 0; i < frames; i++) {
+            const double v = s_mic[i * RV_AUDIO_CHANNELS];
+            if (idx >= ST_SKIP_FLOOR && idx < ST_FLOOR_CHUNKS) {
+                s_st_sum_floor += v * v;
+                s_st_n_floor++;
+            } else if (idx >= ST_FLOOR_CHUNKS + ST_SKIP_TONE) {
+                s_st_sum_tone += v * v;
+                s_st_n_tone++;
+            }
+        }
+    }
+
+    if ((idx + 1) >= (ST_FLOOR_CHUNKS + ST_TONE_CHUNKS)) {
+        s_st.floor_dbfs = dbfs_from_sum(s_st_sum_floor, s_st_n_floor);
+        s_st.signal_dbfs = dbfs_from_sum(s_st_sum_tone, s_st_n_tone);
+        s_st.delta_db = s_st.signal_dbfs - s_st.floor_dbfs;
+        const bool pass = (s_st.delta_db >= ST_PASS_MIN_DELTA_DB) && (s_st.signal_dbfs >= ST_PASS_MIN_SIGNAL_DBFS);
+        s_st.state = pass ? RV_AUDIO_ST_PASS : RV_AUDIO_ST_FAIL;
+        ESP_LOGI(TAG, "self-test: %s (segnale %.1f dBFS, fondo %.1f dBFS, delta %.1f dB)",
+                 pass ? "SUPERATO" : "FALLITO", (double)s_st.signal_dbfs, (double)s_st.floor_dbfs,
+                 (double)s_st.delta_db);
+        s_playing = false;
+        s_mode = MODE_IDLE;
+    }
+}
+
 static bool pattern_finished(void)
 {
     if (s_mode == MODE_BEEP) return s_frames >= TEST_BEEP_FRAMES;
@@ -165,6 +243,11 @@ static void audio_task(void *arg)
         }
         if (output_open() != ESP_OK) {
             s_playing = false;
+            continue;
+        }
+
+        if (s_mode == MODE_SELFTEST) {
+            selftest_step();
             continue;
         }
 
@@ -220,6 +303,32 @@ static esp_err_t start(audio_mode_t mode, uint8_t volume, uint32_t ramp_ms)
     s_playing = true;
     xTaskNotifyGive(s_task);
     return ESP_OK;
+}
+
+esp_err_t rv_audio_selftest(uint8_t volume)
+{
+    if (!s_task) return ESP_ERR_INVALID_STATE;
+    if (s_playing) return ESP_ERR_INVALID_STATE; /* audio occupato (sveglia in corso) */
+
+    /* il test deve essere ripetibile: volume minimo garantito */
+    if (volume < 60) volume = 60;
+    if (volume > 100) volume = 100;
+
+    memset(&s_st, 0, sizeof(s_st));
+    s_st.state = RV_AUDIO_ST_RUNNING;
+    s_st_chunk = 0;
+    s_st_phase = 0.0f;
+    s_st_sum_floor = s_st_sum_tone = 0.0;
+    s_st_n_floor = s_st_n_tone = 0;
+
+    ESP_LOGI(TAG, "self-test audio: tono %d Hz, volume %u", (int)ST_FREQ, volume);
+    return start(MODE_SELFTEST, volume, 0);
+}
+
+void rv_audio_selftest_report(rv_audio_selftest_report_t *out)
+{
+    if (!out) return;
+    *out = s_st;
 }
 
 esp_err_t rv_audio_play_alarm(uint8_t volume, uint32_t ramp_ms)

@@ -49,7 +49,7 @@ static const char *TAG = "rv_ui";
 #define RV_SYMBOL_GEAR "\xEF\x80\x93"
 
 static lv_obj_t *s_scr_home, *s_scr_alarms, *s_scr_edit, *s_scr_night, *s_scr_settings, *s_scr_wifi, *s_scr_sensors,
-    *s_scr_touch, *s_scr_ring;
+    *s_scr_touch, *s_scr_audio, *s_scr_ring;
 
 /* home */
 static lv_obj_t *s_lbl_time, *s_lbl_date, *s_lbl_env, *s_lbl_next, *s_lbl_bell_row;
@@ -69,6 +69,8 @@ static lv_obj_t *s_sl_bright, *s_sl_volume, *s_lbl_info, *s_lbl_night;
 static lv_obj_t *s_ta_ssid, *s_ta_pass, *s_kb, *s_lbl_wifi_status;
 /* touch */
 static lv_obj_t *s_touch_btn[3], *s_marker, *s_lbl_touch_coord;
+/* test audio */
+static lv_obj_t *s_lbl_at_state, *s_lbl_at_numbers, *s_lbl_at_result;
 /* sensori */
 static lv_obj_t *s_lbl_sens_temp, *s_lbl_sens_detail, *s_lbl_temp_corr, *s_lbl_corr_min, *s_lbl_corr_max,
     *s_lbl_temp_now;
@@ -741,11 +743,35 @@ static void on_settings_night(lv_event_t *e)
     load_screen(s_scr_night);
 }
 
+static void audio_start_test(void)
+{
+    lv_label_set_text(s_lbl_at_state, rv_str.at_running);
+    lv_label_set_text(s_lbl_at_numbers, "");
+    lv_label_set_text(s_lbl_at_result, "");
+    esp_err_t err = rv_audio_selftest(rv_settings_ptr()->volume);
+    if (err != ESP_OK) {
+        lv_label_set_text(s_lbl_at_state, rv_str.at_busy);
+        lv_label_set_text(s_lbl_at_result, esp_err_to_name(err));
+    }
+}
+
+static void on_audio_retest(lv_event_t *e)
+{
+    (void)e;
+    audio_start_test();
+}
+
+static void on_audio_back(lv_event_t *e)
+{
+    (void)e;
+    load_screen(s_scr_settings);
+}
+
 static void on_settings_audio_test(lv_event_t *e)
 {
     (void)e;
-    ESP_LOGI(TAG, "test audio");
-    (void)rv_audio_test_beep(rv_settings_ptr()->volume);
+    load_screen(s_scr_audio);
+    audio_start_test();
 }
 
 static void on_settings_wifi(lv_event_t *e)
@@ -1030,6 +1056,58 @@ static void build_sensors(void)
     make_label(s_scr_sensors, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 218, rv_str.temp_hint);
 }
 
+/* ---------------------------------------------------------------- test audio */
+
+static void build_audio_test(void)
+{
+    s_scr_audio = lv_obj_create(NULL);
+    style_screen(s_scr_audio);
+
+    make_label(s_scr_audio, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 14, 2, rv_str.audio_test);
+    lv_obj_t *back = make_button(s_scr_audio, rv_str.back, 84, 30, COL_PANEL_HI, on_audio_back, NULL);
+    lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -12, 0);
+
+    s_lbl_at_state = make_label(s_scr_audio, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 16, 44, "");
+    s_lbl_at_numbers = make_label(s_scr_audio, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 84, "");
+    s_lbl_at_result = make_label(s_scr_audio, &rv_font_28, COL_TEXT, LV_ALIGN_TOP_LEFT, 16, 120, "");
+
+    make_label(s_scr_audio, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 162, rv_str.at_hint);
+
+    lv_obj_t *retest = make_button(s_scr_audio, rv_str.at_retest, 160, 42, COL_ACCENT, on_audio_retest, NULL);
+    lv_obj_align(retest, LV_ALIGN_BOTTOM_MID, 0, -10);
+}
+
+static void update_audio_screen(void)
+{
+    rv_audio_selftest_report_t r;
+    rv_audio_selftest_report(&r);
+    char buf[80];
+
+    switch (r.state) {
+    case RV_AUDIO_ST_RUNNING:
+        lv_label_set_text(s_lbl_at_state, rv_str.at_running);
+        lv_obj_set_style_text_color(s_lbl_at_state, lv_color_hex(COL_TEXT), 0);
+        break;
+    case RV_AUDIO_ST_PASS:
+    case RV_AUDIO_ST_FAIL: {
+        bool pass = r.state == RV_AUDIO_ST_PASS;
+        lv_label_set_text(s_lbl_at_state, pass ? rv_str.at_pass : rv_str.at_fail);
+        lv_obj_set_style_text_color(s_lbl_at_state, lv_color_hex(pass ? COL_OK : COL_ALARM), 0);
+        snprintf(buf, sizeof(buf), "%s %.1f dBFS\n%s %.1f dBFS", rv_str.at_signal, (double)r.signal_dbfs,
+                 rv_str.at_floor, (double)r.floor_dbfs);
+        lv_label_set_text(s_lbl_at_numbers, buf);
+        snprintf(buf, sizeof(buf), "delta %.1f dB", (double)r.delta_db);
+        lv_label_set_text(s_lbl_at_result, buf);
+        lv_obj_set_style_text_color(s_lbl_at_result, lv_color_hex(pass ? COL_OK : COL_ALARM), 0);
+        break;
+    }
+    default:
+        lv_label_set_text(s_lbl_at_state, rv_str.at_idle);
+        lv_obj_set_style_text_color(s_lbl_at_state, lv_color_hex(COL_DIM), 0);
+        break;
+    }
+}
+
 /* ---------------------------------------------------------------- touch */
 
 static void touch_restyle(void)
@@ -1306,6 +1384,7 @@ static void tick_cb(lv_timer_t *t)
     if (active == s_scr_settings) update_settings_info();
     else if (active == s_scr_wifi) update_wifi_status();
     else if (active == s_scr_sensors) update_sensors_screen();
+    else if (active == s_scr_audio) update_audio_screen();
 
     /* i pulsanti-icona della home spariscono dopo 5 s o quando si cambia schermata */
     if (active == s_scr_home) {
@@ -1378,6 +1457,7 @@ esp_err_t rv_ui_init(void)
     build_wifi();
     build_sensors();
     build_touch();
+    build_audio_test();
     build_ring();
 
     rebuild_alarm_list();

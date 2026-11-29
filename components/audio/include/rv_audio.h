@@ -23,6 +23,18 @@ esp_err_t rv_audio_init(void);
  */
 esp_err_t rv_audio_play_alarm(uint8_t volume, uint32_t ramp_ms);
 
+/**
+ * Suoneria della sveglia: `tone_id` 0 = bip sintetico, >=1 = WAV incorporato
+ * (vedi rv_sounds.h). Se il file non è riproducibile ricade sul bip.
+ */
+esp_err_t rv_audio_play_alarm_tone(uint8_t tone_id, uint8_t volume, uint32_t ramp_ms);
+
+/** Nome della suoneria per l'id (per la UI). */
+const char *rv_audio_tone_name(uint8_t tone_id);
+
+/** Numero di suonerie disponibili (incluso l'id 0 sintetico). */
+int rv_audio_tone_count(void);
+
 /** Beep singolo di test (diagnostica percorso audio). */
 esp_err_t rv_audio_test_beep(uint8_t volume);
 

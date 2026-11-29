@@ -69,6 +69,7 @@ const rv_strings_t rv_str = {
     .touch_hint = "Tocca l'area: il pallino\nmostra il punto letto",
     .knock_thr = "Soglia colpi (gesti)",
     .off = "off",
+    .tone = "Suoneria",
     .weekday_short = {"lun", "mar", "mer", "gio", "ven", "sab", "dom"},
     .weekday_long = {"lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"},
     .month_short = {"gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"},

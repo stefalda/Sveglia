@@ -141,7 +141,7 @@ static void start_ring_locked(const rv_alarm_cfg_t *cfg)
     uint8_t vol = st.volume;
 
     ESP_LOGI(TAG, "sveglia %u ATTIVA (%02u:%02u, volume %u)", (unsigned)cfg->id, cfg->hour, cfg->minute, vol);
-    rv_audio_play_alarm(vol, 20000);
+    rv_audio_play_alarm_tone(cfg->tone_id, vol, 20000);
 }
 
 static void stop_ring_locked(void)

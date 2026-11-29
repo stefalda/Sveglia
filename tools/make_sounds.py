@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Genera le suonerie della sveglia come array C (WAV PCM 24 kHz mono 16 bit).
+
+Uso:
+  python3 tools/make_sounds.py                    # rigenera le suonerie built-in
+  python3 tools/make_sounds.py mio.wav nome       # converte un tuo WAV e lo aggiunge
+
+Qualsiasi WAV (stereo, 44.1/48 kHz, 8/24 bit) viene convertito con ffmpeg in
+24 kHz mono 16 bit, che è il formato atteso dal firmware.
+"""
+import math
+import pathlib
+import struct
+import subprocess
+import sys
+import tempfile
+
+RATE = 24000
+OUT_DIR = pathlib.Path(__file__).resolve().parent.parent / "components/audio/sounds"
+
+
+def wav_bytes(samples):
+    data = b"".join(struct.pack("<h", max(-32768, min(32767, int(s * 32767)))) for s in samples)
+    hdr = b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVE"
+    hdr += b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, RATE, RATE * 2, 2, 16)
+    hdr += b"data" + struct.pack("<I", len(data))
+    return hdr + data
+
+
+def bell():
+    """Campanella: fondamentale + armoniche con decadimento esponenziale."""
+    n = int(RATE * 1.4)
+    out = []
+    for i in range(n):
+        t = i / RATE
+        env = math.exp(-5.0 * t)
+        s = 0.0
+        for mult, amp, dec in ((1.0, 0.55, 1.0), (2.0, 0.28, 1.6), (3.0, 0.14, 2.2), (4.2, 0.08, 3.0)):
+            s += amp * math.exp(-dec * 5.0 * t) * math.sin(2 * math.pi * 660 * mult * t)
+        if t < 0.004:
+            env *= t / 0.004
+        tail = (n - i) / RATE
+        if tail < 0.02:
+            env *= tail / 0.02
+        out.append(0.55 * s * env)
+    return out
+
+
+def digital():
+    """Bip digitale: 3 bip acuti, pausa, ciclo ~1.2 s."""
+    out = []
+    for k in range(3):
+        out += [0.0] * int(RATE * 0.08)
+        n = int(RATE * 0.09)
+        for i in range(n):
+            t = i / RATE
+            fade = min(1.0, t / 0.005, (n / RATE - t) / 0.005)
+            out.append(0.5 * fade * math.sin(2 * math.pi * 1250 * t))
+    out += [0.0] * int(RATE * 0.5)
+    return out
+
+
+def classic():
+    """Sveglia classica: due toni alternati con tremolo, ciclo 1 s."""
+    n = int(RATE * 1.0)
+    out = []
+    for i in range(n):
+        t = i / RATE
+        trem = 0.5 + 0.5 * math.sin(2 * math.pi * 18 * t)
+        f = 880 if int(t * 8) % 2 == 0 else 660
+        fade = min(1.0, t / 0.01, (1.0 - t) / 0.01)
+        out.append(0.42 * fade * trem * math.sin(2 * math.pi * f * t))
+    return out
+
+
+BUILTIN = [(1, "bell", "Campanella", bell),
+           (2, "digital", "Bip digitale", digital),
+           (3, "classic", "Sveglia classica", classic)]
+
+
+def convert(path):
+    """Converte un WAV qualsiasi in 24 kHz mono 16 bit tramite ffmpeg."""
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+        dst = tmp.name
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(RATE),
+                    "-c:a", "pcm_s16le", dst], check=True)
+    return pathlib.Path(dst).read_bytes()
+
+
+def emit(entries):
+    c = ['/* Generato da tools/make_sounds.py — non modificare a mano. */',
+         '#include "rv_sounds.h"', '']
+    for sid, name, label, data in entries:
+        c.append(f'static const uint8_t snd_{name}[] = {{')
+        line = []
+        for i, b in enumerate(data):
+            line.append(f"{b}")
+            if len(line) == 16:
+                c.append("    " + ", ".join(line) + ",")
+                line = []
+        if line:
+            c.append("    " + ", ".join(line) + ",")
+        c.append("};")
+        c.append(f'static const rv_sound_t entry_{name} = {{ .id = {sid}, .name = "{label}", '
+                 f'.data = snd_{name}, .len = sizeof(snd_{name}) }};')
+        c.append("")
+    c.append("const rv_sound_t rv_sounds[] = {")
+    for sid, name, label, data in entries:
+        c.append(f"    entry_{name},")
+    c.append("};")
+    c.append("const int rv_sounds_count = (int)(sizeof(rv_sounds) / sizeof(rv_sounds[0]));")
+    (OUT_DIR / "rv_sounds.c").write_text("\n".join(c) + "\n")
+
+    h = ['#pragma once', '#include <stddef.h>', '#include <stdint.h>', '',
+         'typedef struct {', '    uint8_t id;', '    const char *name;', '    const uint8_t *data;',
+         '    size_t len;', '} rv_sound_t;', '',
+         "/* Suonerie incorporate: l'id 0 e' riservato al bip sintetico. */",
+         'extern const rv_sound_t rv_sounds[];', 'extern const int rv_sounds_count;']
+    (OUT_DIR / "rv_sounds.h").write_text("\n".join(h) + "\n")
+    print(f"scritte {len(entries)} suonerie in {OUT_DIR}")
+
+
+def main():
+    entries = []
+    if len(sys.argv) == 3:
+        sid = max(e[0] for e in BUILTIN) + 1
+        entries.append((sid, "custom", sys.argv[2], convert(sys.argv[1])))
+        print(f"aggiunta suoneria custom '{sys.argv[2]}' (id {sid})")
+    for sid, name, label, fn in BUILTIN:
+        entries.append((sid, name, label, wav_bytes(fn())))
+    emit(entries)
+
+
+if __name__ == "__main__":
+    main()

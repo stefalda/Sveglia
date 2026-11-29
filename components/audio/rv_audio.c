@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "rv_sounds.h"
 
 static const char *TAG = "rv_audio";
 
@@ -64,7 +65,18 @@ static const char *TAG = "rv_audio";
 /* Fondo scala del tono: 0.85 lascia margine per non clippare prima dell'amplificatore. */
 #define AMPLITUDE 0.85f
 
-typedef enum { MODE_IDLE = 0, MODE_ALARM, MODE_BEEP, MODE_SELFTEST } audio_mode_t;
+typedef enum { MODE_IDLE = 0, MODE_ALARM, MODE_BEEP, MODE_SELFTEST, MODE_FILE } audio_mode_t;
+
+/* WAV in riproduzione (incorporato nel firmware) */
+typedef struct {
+    const uint8_t *pcm;
+    size_t len;      /* byte di PCM */
+    size_t pos;
+    uint32_t rate;
+    uint16_t channels;
+} wav_stream_t;
+
+static wav_stream_t s_wav;
 
 static TaskHandle_t s_task;
 static esp_codec_dev_handle_t s_codec;
@@ -108,6 +120,49 @@ static double s_st_sum_floor, s_st_sum_tone;
 static uint32_t s_st_n_floor, s_st_n_tone;
 static float s_phase;
 static uint32_t s_frames;
+
+/** Estrae il chunk "data" e il formato da un WAV PCM. */
+static bool wav_parse(const uint8_t *d, size_t n, wav_stream_t *out)
+{
+    if (!d || n < 44 || memcmp(d, "RIFF", 4) != 0 || memcmp(d + 8, "WAVE", 4) != 0) return false;
+    size_t off = 12;
+    uint16_t bits = 0, ch = 0;
+    uint32_t rate = 0;
+    const uint8_t *pcm = NULL;
+    size_t pcm_len = 0;
+    while (off + 8 <= n) {
+        const char *id = (const char *)(d + off);
+        uint32_t sz = (uint32_t)d[off + 4] | ((uint32_t)d[off + 5] << 8) | ((uint32_t)d[off + 6] << 16) |
+                      ((uint32_t)d[off + 7] << 24);
+        const uint8_t *body = d + off + 8;
+        if (memcmp(id, "fmt ", 4) == 0 && sz >= 16) {
+            ch = (uint16_t)(body[2] | (body[3] << 8));
+            rate = (uint32_t)body[4] | ((uint32_t)body[5] << 8) | ((uint32_t)body[6] << 16) |
+                   ((uint32_t)body[7] << 24);
+            bits = (uint16_t)(body[14] | (body[15] << 8));
+        } else if (memcmp(id, "data", 4) == 0) {
+            pcm = body;
+            pcm_len = sz;
+        }
+        off += 8 + sz + (sz & 1);
+    }
+    if (!pcm || bits != 16 || ch == 0 || rate == 0) return false;
+    if (pcm_len > n - (size_t)(pcm - d)) pcm_len = n - (size_t)(pcm - d);
+    out->pcm = pcm;
+    out->len = pcm_len;
+    out->pos = 0;
+    out->rate = rate;
+    out->channels = ch;
+    return true;
+}
+
+static const rv_sound_t *sound_for_id(uint8_t tone_id)
+{
+    for (int i = 0; i < rv_sounds_count; i++) {
+        if (rv_sounds[i].id == tone_id) return &rv_sounds[i];
+    }
+    return NULL;
+}
 
 static void output_close(void)
 {
@@ -461,6 +516,40 @@ static void monitor_step(void)
     knock_tick();
 }
 
+/** Un chunk di un WAV incorporato (il file è a 16 bit; mono o stereo). */
+static void fill_chunk_file(int frames)
+{
+    const int ch = s_wav.channels;
+    const size_t frame_bytes = (size_t)ch * sizeof(int16_t);
+    for (int i = 0; i < frames; i++) {
+        int16_t v = 0;
+        if (s_wav.len >= frame_bytes) {
+            if (s_wav.pos + frame_bytes > s_wav.len) s_wav.pos = 0; /* loop */
+            const uint8_t *p = s_wav.pcm + s_wav.pos;
+            v = (int16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+            s_wav.pos += frame_bytes;
+        }
+
+        /* rampa di volume come per il bip sintetico */
+        const uint32_t ms = (uint32_t)((uint64_t)s_frames * 1000u / RV_AUDIO_RATE);
+        uint32_t target = s_target_vol;
+        uint8_t vol;
+        if (s_ramp_ms == 0 || ms >= s_ramp_ms) {
+            vol = (uint8_t)target;
+        } else {
+            uint32_t span = target > s_start_vol ? target - s_start_vol : 0;
+            vol = (uint8_t)(s_start_vol + (span * ms) / s_ramp_ms);
+        }
+        s_cur_vol = vol;
+
+        const float amp = AMPLITUDE * ((float)vol / 100.0f);
+        const int16_t out = (int16_t)((float)v * amp);
+        s_pcm[i * RV_AUDIO_CHANNELS] = out;
+        s_pcm[i * RV_AUDIO_CHANNELS + 1] = out;
+        s_frames++;
+    }
+}
+
 static bool pattern_finished(void)
 {
     if (s_mode == MODE_BEEP) return s_frames >= TEST_BEEP_FRAMES;
@@ -478,6 +567,18 @@ static void audio_task(void *arg)
             }
             if (s_mode == MODE_SELFTEST) {
                 selftest_step();
+                continue;
+            }
+
+            if (s_mode == MODE_FILE) {
+                fill_chunk_file(CHUNK_FRAMES);
+                if (esp_codec_dev_write(s_codec, s_pcm, CHUNK_FRAMES * RV_AUDIO_CHANNELS * (int)sizeof(int16_t)) !=
+                    ESP_CODEC_DEV_OK) {
+                    ESP_LOGW(TAG, "write codec fallita: stop");
+                    s_playing = false;
+                } else if (s_stop_req) {
+                    s_playing = false;
+                }
                 continue;
             }
 
@@ -585,6 +686,32 @@ void rv_audio_selftest_report(rv_audio_selftest_report_t *out)
 {
     if (!out) return;
     *out = s_st;
+}
+
+const char *rv_audio_tone_name(uint8_t tone_id)
+{
+    if (tone_id == 0) return "Bip";
+    const rv_sound_t *snd = sound_for_id(tone_id);
+    return snd ? snd->name : "Bip";
+}
+
+int rv_audio_tone_count(void)
+{
+    return rv_sounds_count + 1; /* id 0 = bip sintetico */
+}
+
+esp_err_t rv_audio_play_alarm_tone(uint8_t tone_id, uint8_t volume, uint32_t ramp_ms)
+{
+    const rv_sound_t *snd = (tone_id == 0) ? NULL : sound_for_id(tone_id);
+    if (!snd) return rv_audio_play_alarm(volume, ramp_ms); /* bip sintetico */
+
+    if (!wav_parse(snd->data, snd->len, &s_wav) || s_wav.rate != RV_AUDIO_RATE) {
+        ESP_LOGW(TAG, "suoneria %u non riproducibile (rate %u): uso il bip", tone_id, (unsigned)s_wav.rate);
+        return rv_audio_play_alarm(volume, ramp_ms);
+    }
+    ESP_LOGI(TAG, "suoneria \"%s\": %.1f s, %u ch", snd->name,
+             (double)s_wav.len / (double)(s_wav.channels * 2 * RV_AUDIO_RATE), (unsigned)s_wav.channels);
+    return start(MODE_FILE, volume, ramp_ms);
 }
 
 esp_err_t rv_audio_play_alarm(uint8_t volume, uint32_t ramp_ms)

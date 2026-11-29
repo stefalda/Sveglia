@@ -60,7 +60,7 @@ static uint32_t s_btn_shown_ms;
 #define HOME_BUTTONS_TIMEOUT_MS 5000
 /* elenco/modifica sveglie */
 static lv_obj_t *s_list, *s_roller_h, *s_roller_m, *s_day_btn[RV_ALARM_DAYS], *s_sw_enabled, *s_lbl_edit_title,
-    *s_btn_mode[2];
+    *s_btn_mode[2], *s_lbl_tone;
 /* fascia notte */
 static lv_obj_t *s_night_day_btn[RV_NIGHT_DAYS], *s_night_h_start, *s_night_m_start, *s_night_h_end,
     *s_night_m_end;
@@ -500,6 +500,24 @@ static void rebuild_alarm_list(void)
 
 /* ---------------------------------------------------------------- modifica sveglia */
 
+static void tone_refresh(void)
+{
+    char buf[48];
+    snprintf(buf, sizeof(buf), "%s: %s", rv_str.tone, rv_audio_tone_name(s_edit_cfg.tone_id));
+    lv_label_set_text(s_lbl_tone, buf);
+}
+
+static void on_tone_cycle(lv_event_t *e)
+{
+    (void)e;
+    const int count = rv_audio_tone_count();
+    if (count <= 0) return;
+    s_edit_cfg.tone_id = (uint8_t)((s_edit_cfg.tone_id + 1) % count);
+    tone_refresh();
+    /* anteprima: la suoneria scelta parte subito a basso volume */
+    (void)rv_audio_play_alarm_tone(s_edit_cfg.tone_id, 40, 0);
+}
+
 static void update_edit_mode_ui(void)
 {
     bool once = s_edit_mode == RV_ALARM_REPEAT_ONCE;
@@ -542,6 +560,7 @@ static void open_edit(uint32_t id)
         lv_obj_set_style_bg_color(s_day_btn[i], lv_color_hex(on ? COL_ACCENT : COL_PANEL_HI), 0);
     }
     update_edit_mode_ui();
+    tone_refresh();
     load_screen(s_scr_edit);
 }
 
@@ -616,22 +635,28 @@ static void build_edit(void)
                                 (void *)(intptr_t)1);
     lv_obj_align(s_btn_mode[1], LV_ALIGN_TOP_RIGHT, -14, 30);
 
-    s_roller_h = make_roller(s_scr_edit, s_hour_opts, 76, 86, LV_ALIGN_TOP_LEFT, 80, 64);
-    make_label(s_scr_edit, &rv_font_28, COL_TEXT, LV_ALIGN_TOP_MID, 0, 90, ":");
-    s_roller_m = make_roller(s_scr_edit, s_min_opts, 76, 86, LV_ALIGN_TOP_RIGHT, -80, 64);
+    s_roller_h = make_roller(s_scr_edit, s_hour_opts, 76, 76, LV_ALIGN_TOP_LEFT, 80, 58);
+    make_label(s_scr_edit, &rv_font_28, COL_TEXT, LV_ALIGN_TOP_MID, 0, 82, ":");
+    s_roller_m = make_roller(s_scr_edit, s_min_opts, 76, 76, LV_ALIGN_TOP_RIGHT, -80, 58);
 
     for (int i = 0; i < RV_ALARM_DAYS; i++) {
-        s_day_btn[i] = make_button(s_scr_edit, rv_str.day_initial[i], 34, 28, COL_PANEL_HI, on_day_clicked,
+        s_day_btn[i] = make_button(s_scr_edit, rv_str.day_initial[i], 34, 26, COL_PANEL_HI, on_day_clicked,
                                    (void *)(intptr_t)i);
-        lv_obj_align(s_day_btn[i], LV_ALIGN_TOP_LEFT, 26 + i * 38, 156);
+        lv_obj_align(s_day_btn[i], LV_ALIGN_TOP_LEFT, 26 + i * 38, 138);
     }
 
-    lv_obj_t *save = make_button(s_scr_edit, rv_str.save, 94, 34, COL_ACCENT, on_edit_save, NULL);
-    lv_obj_align(save, LV_ALIGN_TOP_LEFT, 14, 194);
-    lv_obj_t *del = make_button(s_scr_edit, rv_str.delete, 94, 34, COL_PANEL_HI, on_edit_delete, NULL);
-    lv_obj_align(del, LV_ALIGN_TOP_MID, 0, 194);
-    lv_obj_t *back = make_button(s_scr_edit, rv_str.back, 94, 34, COL_PANEL, on_edit_back, NULL);
-    lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -14, 194);
+    /* suoneria: un tocco per scorrere, con anteprima */
+    lv_obj_t *tone = make_button(s_scr_edit, "", 292, 26, COL_PANEL, on_tone_cycle, NULL);
+    lv_obj_align(tone, LV_ALIGN_TOP_MID, 0, 168);
+    s_lbl_tone = lv_obj_get_child(tone, 0);
+    lv_obj_set_style_text_font(s_lbl_tone, &rv_font_14, 0);
+
+    lv_obj_t *save = make_button(s_scr_edit, rv_str.save, 94, 32, COL_ACCENT, on_edit_save, NULL);
+    lv_obj_align(save, LV_ALIGN_TOP_LEFT, 14, 198);
+    lv_obj_t *del = make_button(s_scr_edit, rv_str.delete, 94, 32, COL_PANEL_HI, on_edit_delete, NULL);
+    lv_obj_align(del, LV_ALIGN_TOP_MID, 0, 198);
+    lv_obj_t *back = make_button(s_scr_edit, rv_str.back, 94, 32, COL_PANEL, on_edit_back, NULL);
+    lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -14, 198);
 }
 
 /* ---------------------------------------------------------------- fascia notte */

@@ -75,6 +75,7 @@ typedef struct {
     const char *touch_hint;
     const char *knock_thr;
     const char *off;
+    const char *tone;
     const char *weekday_short[7]; /* lun ... dom */
     const char *weekday_long[7];
     const char *month_short[12];

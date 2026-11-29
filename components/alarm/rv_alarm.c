@@ -165,6 +165,7 @@ static void alarm_task(void *arg)
 {
     (void)arg;
     TickType_t last = xTaskGetTickCount();
+    time_t prev_now = 0;
 
     for (;;) {
         vTaskDelayUntil(&last, pdMS_TO_TICKS(1000));

@@ -78,7 +78,7 @@ static lv_obj_t *s_scr_info, *s_lbl_info;
 /* wifi */
 static lv_obj_t *s_ta_ssid, *s_ta_pass, *s_kb, *s_lbl_wifi_status;
 /* touch */
-static lv_obj_t *s_touch_btn[3], *s_marker, *s_lbl_touch_coord, *s_lbl_knock_thr;
+static lv_obj_t *s_touch_btn[3], *s_marker, *s_lbl_touch_coord, *s_lbl_knock_thr, *s_sw_flip;
 static bool s_knock_thr_dirty;
 /* test audio */
 static lv_obj_t *s_lbl_at_state, *s_lbl_at_numbers, *s_lbl_at_result;
@@ -1452,6 +1452,18 @@ static void on_knock_thr(lv_event_t *e)
     knock_thr_refresh();
 }
 
+static void on_screen_flip(lv_event_t *e)
+{
+    lv_obj_t *sw = lv_event_get_target_obj(e);
+    const bool flip = lv_obj_has_state(sw, LV_STATE_CHECKED);
+    (void)rv_settings_set_screen_flip(flip);
+    rv_settings_t st;
+    rv_settings_get(&st);
+    (void)rv_settings_save(&st);
+    (void)rv_board_apply_screen_flip();
+    lv_obj_invalidate(lv_screen_active());
+}
+
 static void on_touch_back(lv_event_t *e)
 {
     (void)e;
@@ -1478,6 +1490,14 @@ static void build_touch(void)
         s_touch_btn[i] = make_button(s_scr_touch, names[i], 136, 32, COL_PANEL_HI, on_touch_flag, (void *)(intptr_t)i);
         lv_obj_align(s_touch_btn[i], LV_ALIGN_TOP_LEFT, 14, 46 + i * 40);
     }
+
+    /* rotazione dello schermo di 180 gradi */
+    make_label(s_scr_touch, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 14, 208, rv_str.screen_flip);
+    s_sw_flip = lv_switch_create(s_scr_touch);
+    lv_obj_set_size(s_sw_flip, 44, 24);
+    lv_obj_align(s_sw_flip, LV_ALIGN_TOP_LEFT, 120, 204);
+    if (rv_settings_ptr()->screen_flip) lv_obj_add_state(s_sw_flip, LV_STATE_CHECKED);
+    lv_obj_add_event_cb(s_sw_flip, on_screen_flip, LV_EVENT_VALUE_CHANGED, NULL);
 
     /* soglia dei gesti da colpo (dipende dall'accoppiamento meccanico) */
     make_label(s_scr_touch, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 14, 166, rv_str.knock_thr);

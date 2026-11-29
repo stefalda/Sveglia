@@ -18,7 +18,7 @@ import pathlib
 
 import numpy as np
 import trimesh
-from manifold3d import CrossSection, Manifold
+from manifold3d import CrossSection, Manifold, OpType
 
 # ------------------------------------------------------------------ parametri
 P = {
@@ -45,8 +45,13 @@ P = {
     "stack": 14.0,        # vetro+display + board + componenti posteriori
     # --- dettagli ---
     "usb_w": 9.6, "usb_h": 3.6, "usb_z": 4.0,   # asola USB-C sul lato sinistro
-    "spk_x": 20.0, "spk_y": 25.0, "spk_d": 30.0,  # centro/diametro griglia speaker (da verificare)
-    "mic_holes": 6, "mic_d": 13.0,                 # griglia microfono (stessa zona del codec)
+    # Speaker FLOTTANTE (non avvitato alla board, cavetto ~2 cm): lo alloggio io
+    # sul coperchio, quindi la posizione e' libera. Da misurare solo il diametro.
+    "spk_x": 16.5, "spk_y": 25.7, "spk_d": 28.0,   # centro (mm dal bordo board) e diametro
+    "spk_depth": 6.0,                              # camera dietro lo speaker
+    # Microfono: a meta' scheda sul lato lungo, allineato al connettore speaker.
+    # X = 36.5 (meta' di 73.06); la Y va confermata con una righetta.
+    "mic_x": 36.53, "mic_y": 25.7, "mic_holes": 5, "mic_spread": 3.2,
     "foot_len": 9.0, "foot_h": 5.0,                # tallone posteriore (appoggio)
 }
 
@@ -131,8 +136,8 @@ def build():
 
     # --- coperchio posteriore ---
     z0 = D - P["back_wall"]
-    cover = box(-1, -1, z0, W + 1, H + 1, D) ^ prism(W, H, P["radius"], 0, D - z0 + 1, 1.0)
-    cover = cover.translate((0, 0, z0))
+    cover = Manifold.batch_boolean([box(-1, -1, z0, W + 1, H + 1, D),
+                                    prism(W, H, P["radius"], z0, D, 1.0)], OpType.Intersect)
 
     # bordo di incastro (2 mm dentro il corpo)
     rim = prism(cav_w + 1.6, cav_h + 1.6, P["radius"] - wall * 0.5, 0, 2.4, 1.0).translate(
@@ -149,10 +154,18 @@ def build():
     for i in range(-n, n + 1):
         for j in range(-n, n + 1):
             if math.hypot(i * step, j * step) <= r:
-                cover -= cyl(1.6, z0 - 1, D + 1, spk_cx + i * step, spk_cy + j * step, 12)
+                cover = cover - cyl(1.6, z0 - 1, D + 1, spk_cx + i * step, spk_cy + j * step, 12)
+
+    # fori del microfono: piccolo cluster attorno alla posizione dichiarata
+    mx, my = bx + P["mic_x"], by + P["mic_y"]
+    cover -= cyl(1.0, z0 - 1, D + 1, mx, my, 12)
     for k in range(P["mic_holes"]):
         a = 2 * math.pi * k / P["mic_holes"]
-        cover -= cyl(1.0, z0 - 1, D + 1, spk_cx + (r + 2.6) * math.cos(a), spk_cy + (r + 2.6) * math.sin(a), 10)
+        cover -= cyl(0.8, z0 - 1, D + 1, mx + P["mic_spread"] * math.cos(a),
+                     my + P["mic_spread"] * math.sin(a), 10)
+
+    # camera per lo speaker flottante: incasso sul lato interno del coperchio
+    cover -= cyl(P["spk_d"] + 1.0, z0 - P["spk_depth"], z0, spk_cx, spk_cy, 40)
 
     # sfogo per il sensore di temperatura (in alto, lontano dalla griglia)
     for k in range(3):

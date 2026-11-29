@@ -236,6 +236,7 @@ static void settings_defaults(rv_settings_t *s)
     s->auto_off_night = true;
     s->ring_timeout_s = RV_DEFAULT_RING_TIMEOUT_S;
     s->retry_delay_s = RV_DEFAULT_RETRY_DELAY_S;
+    s->screen_flip = false;
     s->touch_flags = (uint8_t)(RV_DEF_SWAP | RV_DEF_MX | RV_DEF_MY);
 }
 
@@ -567,6 +568,7 @@ enum {
     F_AUTO_OFF,
     F_RING,
     F_RETRY,
+    F_SCREEN_FLIP,
 };
 
 static void tlv_put(uint8_t *buf, size_t cap, size_t *pos, uint8_t id, const void *data, uint8_t len)
@@ -603,6 +605,7 @@ static size_t settings_encode(const rv_settings_t *s, uint8_t *buf, size_t cap)
     tlv_put(buf, cap, &pos, F_AUTO_OFF, &s->auto_off_night, 1);
     tlv_put(buf, cap, &pos, F_RING, &s->ring_timeout_s, sizeof(s->ring_timeout_s));
     tlv_put(buf, cap, &pos, F_RETRY, &s->retry_delay_s, sizeof(s->retry_delay_s));
+    tlv_put(buf, cap, &pos, F_SCREEN_FLIP, &s->screen_flip, 1);
     return pos;
 }
 
@@ -680,6 +683,9 @@ static void settings_decode(rv_settings_t *s, const uint8_t *buf, size_t len)
             break;
         case F_RETRY:
             if (sz == sizeof(s->retry_delay_s)) memcpy(&s->retry_delay_s, d, sz);
+            break;
+        case F_SCREEN_FLIP:
+            if (sz == 1) s->screen_flip = d[0] != 0;
             break;
         default:
             break; /* campo sconosciuto: ignorato */
@@ -795,6 +801,14 @@ int8_t rv_settings_temp_corr_at(const rv_settings_t *s, int brightness)
     if (brightness > 100) brightness = 100;
     int delta = (int)s->temp_corr_max_dc - (int)s->temp_corr_min_dc;
     return (int8_t)((int)s->temp_corr_min_dc + (delta * brightness) / 100);
+}
+
+esp_err_t rv_settings_set_screen_flip(bool enable)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_cfg.screen_flip = enable;
+    xSemaphoreGive(s_lock);
+    return ESP_OK;
 }
 
 esp_err_t rv_settings_set_auto_off_night(bool enable)

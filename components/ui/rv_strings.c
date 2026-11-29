@@ -79,6 +79,7 @@ const rv_strings_t rv_str = {
     .ring_duration = "Suona per",
     .retry_after = "Ripete dopo",
     .alarm_cfg_hint = "Se nessuno interviene: ripete una volta sola",
+    .screen_flip = "Ruota schermo 180°",
     .weekday_short = {"lun", "mar", "mer", "gio", "ven", "sab", "dom"},
     .weekday_long = {"lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"},
     .month_short = {"gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"},

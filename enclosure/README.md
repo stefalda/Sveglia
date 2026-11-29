@@ -27,15 +27,15 @@ Tutti i pezzi sono *watertight* (`is_watertight=True`) e già orientati per la s
 Il display è **spostato verso il lato lontano dall'USB**: è così sul PCB reale
 (margine 10,66 mm dal lato connettore, 4,70 dal lato opposto).
 
-## Da verificare sulla board reale (2 misure, 1 minuto)
+## Speaker e microfono (info dal campo)
 
-Nel file `tools/enclosure.py`, blocco `P`:
-
-1. **`spk_x`, `spk_y`** — centro dello speaker rispetto all'angolo in basso a
-   sinistra della board (lato USB = X 0). Ora è a (20, 25) mm con griglia Ø30:
-   è una stima, va misurata con un righello sulla board.
-2. **`mic_holes` / `mic_d`** — i fori del microfono sono messi in corona attorno
-   alla griglia; se il microfono è altrove, si spostano con un paio di numeri.
+- **Speaker**: NON è avvitato alla board, è **flottante** con ~2 cm di cavetto verso
+  il connettore. Quindi la posizione è libera: l'ho alloggiato in una **camera
+  Ø28 × 6 mm** incassata nel coperchio, con griglia forata. Da confermare solo il
+  **diametro reale** dello speaker (`P["spk_d"]`).
+- **Microfono**: a **metà scheda** sul lato lungo (X = 36,5 mm) e allineato al
+  connettore speaker. I fori mic sono un cluster di 6 fori (Ø1 + 5 × Ø0,8) attorno
+  a `P["mic_x"], P["mic_y"]`. Da confermare solo la **Y** (distanza dal bordo).
 
 Con quei due valori corretti si rigenera tutto con:
 

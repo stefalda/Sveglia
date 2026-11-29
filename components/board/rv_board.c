@@ -136,10 +136,31 @@ esp_err_t rv_board_apply_touch_flags(void)
     esp_lcd_touch_handle_t tp = bsp_touch_get_handle();
     if (!tp) return ESP_ERR_INVALID_STATE;
     const uint8_t f = rv_settings_ptr()->touch_flags;
+    const bool flip = rv_settings_ptr()->screen_flip;
+
+    /* Con lo schermo ruotato di 180 gradi anche il touch va specchiato sui due assi */
     esp_err_t err = esp_lcd_touch_set_swap_xy(tp, (f & 0x01) != 0);
-    if (err == ESP_OK) err = esp_lcd_touch_set_mirror_x(tp, (f & 0x02) != 0);
-    if (err == ESP_OK) err = esp_lcd_touch_set_mirror_y(tp, (f & 0x04) != 0);
-    ESP_LOGI(TAG, "touch flags: swap=%d mirror_x=%d mirror_y=%d", (f & 1) != 0, (f & 2) != 0, (f & 4) != 0);
+    if (err == ESP_OK) err = esp_lcd_touch_set_mirror_x(tp, ((f & 0x02) != 0) != flip);
+    if (err == ESP_OK) err = esp_lcd_touch_set_mirror_y(tp, ((f & 0x04) != 0) != flip);
+    ESP_LOGI(TAG, "touch flags: swap=%d mirror_x=%d mirror_y=%d (flip=%d)", (f & 1) != 0,
+             ((f & 2) != 0) != flip, ((f & 4) != 0) != flip, flip);
+    return err;
+}
+
+esp_err_t rv_board_apply_screen_flip(void)
+{
+    esp_lcd_panel_handle_t panel = NULL;
+    esp_lcd_panel_io_handle_t io = NULL;
+    if (bsp_display_new(NULL, &panel, &io) != ESP_OK || !panel) return ESP_ERR_INVALID_STATE;
+
+    /* base per ROTATE_90: mirror_x = false, mirror_y = true; il flip inverte entrambi */
+    const bool cw = (CONFIG_RV_DISPLAY_ROTATION == 90);
+    const bool flip = rv_settings_ptr()->screen_flip;
+    const bool mx = (!cw) != flip;
+    const bool my = (cw) != flip;
+    esp_err_t err = esp_lcd_panel_mirror(panel, mx, my);
+    if (err == ESP_OK) err = rv_board_apply_touch_flags();
+    if (err == ESP_OK) ESP_LOGI(TAG, "orientamento schermo: %s", flip ? "ruotato 180" : "normale");
     return err;
 }
 

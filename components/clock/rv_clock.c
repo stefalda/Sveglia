@@ -40,6 +40,10 @@ static esp_err_t bsp_to_tm(const bsp_sensor_datetime_t *dt, struct tm *out)
     if (dt->year < 2024 || dt->month < 1 || dt->month > 12 || dt->day < 1 || dt->day > 31) {
         return ESP_ERR_INVALID_STATE;
     }
+    if (dt->hour > 23 || dt->minute > 59 || dt->second > 59) {
+        ESP_LOGW(TAG, "RTC con ora non valida (%02u:%02u:%02u): scartato", dt->hour, dt->minute, dt->second);
+        return ESP_ERR_INVALID_STATE;
+    }
     memset(out, 0, sizeof(*out));
     out->tm_year = dt->year - 1900;
     out->tm_mon = dt->month - 1;

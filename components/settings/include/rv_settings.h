@@ -77,6 +77,10 @@ typedef struct {
     uint16_t ring_timeout_s; /* 20..300 */
     uint16_t retry_delay_s;  /* 60..1800 */
 
+    /* Ruota lo schermo di 180 gradi (utile se l'enclosure va appoggiata
+     * nell'altro verso). Si applica a pannello e touch a runtime. */
+    bool screen_flip;
+
     /* Mappatura del touch (bit0 swap_xy, bit1 mirror_x, bit2 mirror_y).
      * Regolabile dalla schermata "Touch" senza riflashare. */
     uint8_t touch_flags;
@@ -114,6 +118,7 @@ void rv_settings_set_listener(rv_settings_listener_t cb);
 /** Aggiorna in RAM la luminosità giorno/notte (il chiamante persiste). */
 esp_err_t rv_settings_set_brightness(bool night, uint8_t percent);
 esp_err_t rv_settings_set_auto_off_night(bool enable);
+esp_err_t rv_settings_set_screen_flip(bool enable);
 
 esp_err_t rv_settings_set_temp_corr_min(int8_t dc);
 esp_err_t rv_settings_set_temp_corr_max(int8_t dc);

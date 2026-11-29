@@ -527,6 +527,17 @@ int8_t rv_settings_temp_corr_at(const rv_settings_t *s, int brightness)
     return (int8_t)((int)s->temp_corr_min_dc + (delta * brightness) / 100);
 }
 
+esp_err_t rv_settings_set_brightness(bool night, uint8_t percent)
+{
+    if (percent < 1) percent = 1;
+    if (percent > 100) percent = 100;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (night) s_cfg.bright_night = percent;
+    else s_cfg.bright_day = percent;
+    xSemaphoreGive(s_lock);
+    return ESP_OK;
+}
+
 esp_err_t rv_settings_set_temp_corr_min(int8_t dc)
 {
     if (dc < -100) dc = -100;

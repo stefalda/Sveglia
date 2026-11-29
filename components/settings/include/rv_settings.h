@@ -99,6 +99,9 @@ void rv_settings_set_listener(rv_settings_listener_t cb);
 
 /** Aggiorna in RAM la correzione a luminosità minima / massima (nessuna scrittura NVS).
  *  Il chiamante persiste con `rv_settings_save`. */
+/** Aggiorna in RAM la luminosità giorno/notte (il chiamante persiste). */
+esp_err_t rv_settings_set_brightness(bool night, uint8_t percent);
+
 esp_err_t rv_settings_set_temp_corr_min(int8_t dc);
 esp_err_t rv_settings_set_temp_corr_max(int8_t dc);
 

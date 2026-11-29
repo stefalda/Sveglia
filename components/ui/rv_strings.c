@@ -70,6 +70,7 @@ const rv_strings_t rv_str = {
     .knock_thr = "Soglia colpi (gesti)",
     .off = "off",
     .tone = "Suoneria",
+    .brightness_day = "Luminosità giorno",
     .weekday_short = {"lun", "mar", "mer", "gio", "ven", "sab", "dom"},
     .weekday_long = {"lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"},
     .month_short = {"gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"},

@@ -65,7 +65,7 @@ static lv_obj_t *s_list, *s_roller_h, *s_roller_m, *s_day_btn[RV_ALARM_DAYS], *s
 static lv_obj_t *s_night_day_btn[RV_NIGHT_DAYS], *s_night_h_start, *s_night_m_start, *s_night_h_end,
     *s_night_m_end;
 /* impostazioni */
-static lv_obj_t *s_sl_bright, *s_sl_volume, *s_lbl_info, *s_lbl_night;
+static lv_obj_t *s_sl_bright_day, *s_sl_bright_night, *s_sl_volume, *s_lbl_info, *s_lbl_night;
 /* wifi */
 static lv_obj_t *s_ta_ssid, *s_ta_pass, *s_kb, *s_lbl_wifi_status;
 /* touch */
@@ -781,18 +781,22 @@ static void build_night(void)
 static float display_temp(const rv_sensors_t *s);
 static void update_sensors_screen(void);
 
+/** Slider giorno/notte: aggiorna la RAM subito, persiste al rilascio e applica
+ *  la luminosità solo se è quello il modo attivo in questo momento. */
 static void on_bright_changed(lv_event_t *e)
 {
     lv_obj_t *sl = lv_event_get_target_obj(e);
-    int v = (int)lv_slider_get_value(sl);
-    bool night = rv_board_night_mode_active();
-    (void)rv_board_brightness_set(v);
+    const bool is_night = (sl == s_sl_bright_night);
+    const int v = (int)lv_slider_get_value(sl);
+
+    (void)rv_settings_set_brightness(is_night, (uint8_t)v);
+
     if (lv_event_get_code(e) == LV_EVENT_RELEASED) {
         rv_settings_t st;
         rv_settings_get(&st);
-        if (night) st.bright_night = (uint8_t)v;
-        else st.bright_day = (uint8_t)v;
         (void)rv_settings_save(&st);
+    } else if (rv_board_night_mode_active() == is_night) {
+        (void)rv_board_brightness_set(v);
     }
 }
 
@@ -889,33 +893,37 @@ static void build_settings(void)
     lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -12, 2);
 
     const rv_settings_t *st = rv_settings_ptr();
-    bool night = rv_board_night_mode_active();
 
-    make_label(s_scr_settings, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 44,
-               night ? rv_str.night_brightness : rv_str.brightness);
-    s_sl_bright = make_slider(s_scr_settings, 1, 100, night ? st->bright_night : st->bright_day, 170,
-                              LV_ALIGN_TOP_LEFT, 16, 64);
-    lv_obj_add_event_cb(s_sl_bright, on_bright_changed, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_add_event_cb(s_sl_bright, on_bright_changed, LV_EVENT_RELEASED, NULL);
+    /* due luminosità indipendenti: giorno e notte */
+    make_label(s_scr_settings, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 38, rv_str.brightness_day);
+    s_sl_bright_day = make_slider(s_scr_settings, 1, 100, st->bright_day, 170, LV_ALIGN_TOP_LEFT, 16, 56);
+    lv_obj_add_event_cb(s_sl_bright_day, on_bright_changed, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(s_sl_bright_day, on_bright_changed, LV_EVENT_RELEASED, NULL);
 
-    make_label(s_scr_settings, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 92, rv_str.volume);
-    s_sl_volume = make_slider(s_scr_settings, 0, 100, st->volume, 170, LV_ALIGN_TOP_LEFT, 16, 112);
+    make_label(s_scr_settings, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 82, rv_str.night_brightness);
+    s_sl_bright_night = make_slider(s_scr_settings, 1, 100, st->bright_night, 170, LV_ALIGN_TOP_LEFT, 16, 100);
+    lv_obj_add_event_cb(s_sl_bright_night, on_bright_changed, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(s_sl_bright_night, on_bright_changed, LV_EVENT_RELEASED, NULL);
+
+    make_label(s_scr_settings, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 126, rv_str.volume);
+    s_sl_volume = make_slider(s_scr_settings, 0, 100, st->volume, 170, LV_ALIGN_TOP_LEFT, 16, 144);
     lv_obj_add_event_cb(s_sl_volume, on_volume_changed, LV_EVENT_RELEASED, NULL);
 
     lv_obj_t *b_wifi = make_button(s_scr_settings, rv_str.wifi, 108, 30, COL_PANEL_HI, on_settings_wifi, NULL);
-    lv_obj_align(b_wifi, LV_ALIGN_TOP_RIGHT, -12, 42);
+    lv_obj_align(b_wifi, LV_ALIGN_TOP_RIGHT, -12, 38);
     lv_obj_t *b_night = make_button(s_scr_settings, rv_str.night_short, 108, 30, COL_PANEL_HI, on_settings_night, NULL);
-    lv_obj_align(b_night, LV_ALIGN_TOP_RIGHT, -12, 76);
+    lv_obj_align(b_night, LV_ALIGN_TOP_RIGHT, -12, 72);
+    s_lbl_night = lv_obj_get_child(b_night, 0); /* qui mostriamo la fascia oraria */
+    lv_obj_set_style_text_font(s_lbl_night, &rv_font_14, 0);
     lv_obj_t *b_audio = make_button(s_scr_settings, rv_str.audio_test, 108, 30, COL_PANEL_HI, on_settings_audio_test,
                                     NULL);
-    lv_obj_align(b_audio, LV_ALIGN_TOP_RIGHT, -12, 110);
+    lv_obj_align(b_audio, LV_ALIGN_TOP_RIGHT, -12, 106);
     lv_obj_t *b_sens = make_button(s_scr_settings, rv_str.sensors, 108, 30, COL_PANEL_HI, on_settings_sensors, NULL);
-    lv_obj_align(b_sens, LV_ALIGN_TOP_RIGHT, -12, 144);
+    lv_obj_align(b_sens, LV_ALIGN_TOP_RIGHT, -12, 140);
     lv_obj_t *b_touch = make_button(s_scr_settings, rv_str.touch, 108, 30, COL_PANEL_HI, on_settings_touch, NULL);
-    lv_obj_align(b_touch, LV_ALIGN_TOP_RIGHT, -12, 178);
+    lv_obj_align(b_touch, LV_ALIGN_TOP_RIGHT, -12, 174);
 
-    s_lbl_night = make_label(s_scr_settings, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 140, "");
-    s_lbl_info = make_label(s_scr_settings, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 168, "");
+    s_lbl_info = make_label(s_scr_settings, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 170, "");
 }
 
 /* ---------------------------------------------------------------- wifi */
@@ -1449,7 +1457,7 @@ static void update_settings_info(void)
     const rv_settings_t *st = rv_settings_ptr();
     char night[32];
     rv_settings_night_summary(st, night, sizeof(night));
-    snprintf(buf, sizeof(buf), "%s: %s", rv_str.night_window, night);
+    snprintf(buf, sizeof(buf), "%s", night);
     lv_label_set_text(s_lbl_night, buf);
 
     rv_sensors_t sens;

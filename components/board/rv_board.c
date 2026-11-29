@@ -45,6 +45,7 @@ static bsp_init_status_t s_status;
 static volatile int s_applied = -1;
 static volatile int s_disp_mode = RV_DISPLAY_ALWAYS;
 static volatile uint64_t s_deadline_us; /* valido in RV_DISPLAY_TIMED */
+static int s_last_night = -1;           /* -1 = non ancora valutato */
 
 static void report(const char *name, esp_err_t err)
 {
@@ -301,6 +302,22 @@ static void brightness_task(void *arg)
     (void)arg;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(RAMP_PERIOD_MS));
+
+        /* Con "spegnimento notturno" lo stato di partenza è: spento di notte,
+         * sempre acceso di giorno. Il doppio tocco resta sempre possibile. */
+        const int night = rv_board_night_mode_active() ? 1 : 0;
+        if (night != s_last_night) {
+            const bool first = (s_last_night < 0);
+            s_last_night = night;
+            if (rv_settings_ptr()->auto_off_night) {
+                s_disp_mode = night ? RV_DISPLAY_OFF : RV_DISPLAY_ALWAYS;
+                s_deadline_us = 0;
+                ESP_LOGI(TAG, "%s: schermo %s", night ? "notte" : "giorno",
+                         night ? "spento (si accende al tocco)" : "sempre acceso");
+            } else if (!first) {
+                ESP_LOGI(TAG, "%s: spegnimento notturno disattivato", night ? "notte" : "giorno");
+            }
+        }
 
         if (s_disp_mode == RV_DISPLAY_TIMED && esp_timer_get_time() >= (int64_t)s_deadline_us) {
             s_disp_mode = RV_DISPLAY_OFF;

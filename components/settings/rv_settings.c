@@ -125,6 +125,27 @@ typedef struct {
     uint8_t touch_flags;
 } rv_settings_v6_t;
 
+/* Layout v7: identico a v8 ma senza auto_off_night. */
+typedef struct {
+    uint32_t schema_version;
+    char tz[RV_TZ_LEN];
+    char wifi_ssid[RV_SSID_LEN + 1];
+    char wifi_pass[RV_PASS_LEN + 1];
+    uint8_t bright_day;
+    uint8_t bright_night;
+    uint16_t night_start_min[RV_NIGHT_DAYS];
+    uint16_t night_end_min[RV_NIGHT_DAYS];
+    bool auto_brightness;
+    uint8_t volume;
+    uint8_t snooze_minutes;
+    bool presence_enabled;
+    uint16_t presence_timeout_s;
+    int8_t temp_corr_min_dc;
+    int8_t temp_corr_max_dc;
+    uint8_t touch_flags;
+    uint16_t knock_thr_cg;
+} rv_settings_v7_t;
+
 static rv_settings_t s_cfg;
 static SemaphoreHandle_t s_lock;
 static rv_settings_listener_t s_listener;
@@ -166,6 +187,7 @@ static void settings_defaults(rv_settings_t *s)
     /* soglia prudente: con la board appesa al cavo non c'è accoppiamento
      * meccanico e i colpi non arrivano; si abbassa quando c'è l'enclosure */
     s->knock_thr_cg = 12;
+    s->auto_off_night = true;
     s->touch_flags = (uint8_t)(RV_DEF_SWAP | RV_DEF_MX | RV_DEF_MY);
 }
 
@@ -368,6 +390,31 @@ static void migrate_from_v6(const rv_settings_v6_t *old, rv_settings_t *out)
     settings_sanitize(out);
 }
 
+/* Migrazione v7 -> v8. */
+static void migrate_from_v7(const rv_settings_v7_t *old, rv_settings_t *out)
+{
+    settings_defaults(out);
+    memcpy(out->tz, old->tz, sizeof(out->tz));
+    memcpy(out->wifi_ssid, old->wifi_ssid, sizeof(out->wifi_ssid));
+    memcpy(out->wifi_pass, old->wifi_pass, sizeof(out->wifi_pass));
+    out->bright_day = old->bright_day;
+    out->bright_night = old->bright_night;
+    for (int i = 0; i < RV_NIGHT_DAYS; i++) {
+        out->night_start_min[i] = old->night_start_min[i];
+        out->night_end_min[i] = old->night_end_min[i];
+    }
+    out->auto_brightness = old->auto_brightness;
+    out->volume = old->volume;
+    out->snooze_minutes = old->snooze_minutes;
+    out->presence_enabled = old->presence_enabled;
+    out->presence_timeout_s = old->presence_timeout_s;
+    out->temp_corr_min_dc = old->temp_corr_min_dc;
+    out->temp_corr_max_dc = old->temp_corr_max_dc;
+    out->touch_flags = old->touch_flags;
+    out->knock_thr_cg = old->knock_thr_cg;
+    settings_sanitize(out);
+}
+
 static esp_err_t settings_load_from_nvs(rv_settings_t *out)
 {
     nvs_handle_t h;
@@ -389,6 +436,15 @@ static esp_err_t settings_load_from_nvs(rv_settings_t *out)
     if (version == RV_SCHEMA_VERSION) {
         if (len != sizeof(rv_settings_t)) return ESP_ERR_INVALID_SIZE;
         memcpy(out, raw, sizeof(*out));
+        return ESP_OK;
+    }
+    if (version == 7) {
+        if (len != sizeof(rv_settings_v7_t)) return ESP_ERR_INVALID_SIZE;
+        rv_settings_v7_t old;
+        memcpy(&old, raw, sizeof(old));
+        ESP_LOGI(TAG, "migrazione impostazioni v7 -> v%d", RV_SCHEMA_VERSION);
+        migrate_from_v7(&old, out);
+        (void)rv_settings_save(out);
         return ESP_OK;
     }
     if (version == 6) {
@@ -525,6 +581,14 @@ int8_t rv_settings_temp_corr_at(const rv_settings_t *s, int brightness)
     if (brightness > 100) brightness = 100;
     int delta = (int)s->temp_corr_max_dc - (int)s->temp_corr_min_dc;
     return (int8_t)((int)s->temp_corr_min_dc + (delta * brightness) / 100);
+}
+
+esp_err_t rv_settings_set_auto_off_night(bool enable)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_cfg.auto_off_night = enable;
+    xSemaphoreGive(s_lock);
+    return ESP_OK;
 }
 
 esp_err_t rv_settings_set_brightness(bool night, uint8_t percent)

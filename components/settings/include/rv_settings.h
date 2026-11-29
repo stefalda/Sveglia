@@ -15,7 +15,7 @@
 #include "esp_err.h"
 #include "rv_night.h"
 
-#define RV_SCHEMA_VERSION 7
+#define RV_SCHEMA_VERSION 8
 #define RV_TZ_LEN 48
 #define RV_SSID_LEN 32
 #define RV_PASS_LEN 64
@@ -65,6 +65,11 @@ typedef struct {
      * 0 = gesti disattivati. */
     uint16_t knock_thr_cg;
 
+    /* Di notte lo schermo resta spento (si accende al tocco per 10 s); di giorno
+     * resta sempre acceso. È lo stato di partenza, non un vincolo: il doppio tocco
+     * può sempre forzare. */
+    bool auto_off_night;
+
     /* Mappatura del touch (bit0 swap_xy, bit1 mirror_x, bit2 mirror_y).
      * Regolabile dalla schermata "Touch" senza riflashare. */
     uint8_t touch_flags;
@@ -101,6 +106,7 @@ void rv_settings_set_listener(rv_settings_listener_t cb);
  *  Il chiamante persiste con `rv_settings_save`. */
 /** Aggiorna in RAM la luminosità giorno/notte (il chiamante persiste). */
 esp_err_t rv_settings_set_brightness(bool night, uint8_t percent);
+esp_err_t rv_settings_set_auto_off_night(bool enable);
 
 esp_err_t rv_settings_set_temp_corr_min(int8_t dc);
 esp_err_t rv_settings_set_temp_corr_max(int8_t dc);

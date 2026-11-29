@@ -65,7 +65,7 @@ static lv_obj_t *s_list, *s_roller_h, *s_roller_m, *s_day_btn[RV_ALARM_DAYS], *s
     *s_btn_mode[2], *s_lbl_tone;
 /* fascia notte */
 static lv_obj_t *s_night_day_btn[RV_NIGHT_DAYS], *s_night_h_start, *s_night_m_start, *s_night_h_end,
-    *s_night_m_end;
+    *s_night_m_end, *s_sw_auto_off;
 /* impostazioni */
 static lv_obj_t *s_sl_bright_day, *s_sl_bright_night, *s_sl_volume, *s_lbl_night;
 static lv_obj_t *s_lbl_val_day, *s_lbl_val_night, *s_lbl_val_vol;
@@ -740,6 +740,15 @@ static void on_night_all(lv_event_t *e)
     (void)rv_settings_save(&st);
 }
 
+static void on_auto_off_changed(lv_event_t *e)
+{
+    lv_obj_t *sw = lv_event_get_target_obj(e);
+    (void)rv_settings_set_auto_off_night(lv_obj_has_state(sw, LV_STATE_CHECKED));
+    rv_settings_t st;
+    rv_settings_get(&st);
+    (void)rv_settings_save(&st);
+}
+
 static void on_night_back(lv_event_t *e)
 {
     (void)e;
@@ -768,16 +777,24 @@ static void build_night(void)
     make_label(s_scr_night, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 18, 74, rv_str.from);
     make_label(s_scr_night, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 172, 74, rv_str.to);
 
-    s_night_h_start = make_roller(s_scr_night, s_hour_opts, 56, 70, LV_ALIGN_TOP_LEFT, 26, 94);
-    s_night_m_start = make_roller(s_scr_night, s_min5_opts, 56, 70, LV_ALIGN_TOP_LEFT, 88, 94);
-    s_night_h_end = make_roller(s_scr_night, s_hour_opts, 56, 70, LV_ALIGN_TOP_LEFT, 180, 94);
-    s_night_m_end = make_roller(s_scr_night, s_min5_opts, 56, 70, LV_ALIGN_TOP_LEFT, 242, 94);
+    s_night_h_start = make_roller(s_scr_night, s_hour_opts, 56, 66, LV_ALIGN_TOP_LEFT, 26, 92);
+    s_night_m_start = make_roller(s_scr_night, s_min5_opts, 56, 66, LV_ALIGN_TOP_LEFT, 88, 92);
+    s_night_h_end = make_roller(s_scr_night, s_hour_opts, 56, 66, LV_ALIGN_TOP_LEFT, 180, 92);
+    s_night_m_end = make_roller(s_scr_night, s_min5_opts, 56, 66, LV_ALIGN_TOP_LEFT, 242, 92);
 
     lv_obj_t *rollers[4] = {s_night_h_start, s_night_m_start, s_night_h_end, s_night_m_end};
     for (int i = 0; i < 4; i++) lv_obj_add_event_cb(rollers[i], on_night_changed, LV_EVENT_VALUE_CHANGED, NULL);
 
-    lv_obj_t *back = make_button(s_scr_night, rv_str.back, 104, 32, COL_PANEL, on_night_back, NULL);
-    lv_obj_align(back, LV_ALIGN_BOTTOM_MID, 0, -8);
+    /* di notte lo schermo si spegne (si accende al tocco) */
+    make_label(s_scr_night, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 172, rv_str.auto_off_night);
+    s_sw_auto_off = lv_switch_create(s_scr_night);
+    lv_obj_set_size(s_sw_auto_off, 46, 26);
+    lv_obj_align(s_sw_auto_off, LV_ALIGN_TOP_RIGHT, -20, 168);
+    if (rv_settings_ptr()->auto_off_night) lv_obj_add_state(s_sw_auto_off, LV_STATE_CHECKED);
+    lv_obj_add_event_cb(s_sw_auto_off, on_auto_off_changed, LV_EVENT_VALUE_CHANGED, NULL);
+
+    lv_obj_t *back = make_button(s_scr_night, rv_str.back, 104, 30, COL_PANEL, on_night_back, NULL);
+    lv_obj_align(back, LV_ALIGN_BOTTOM_MID, 0, -6);
 }
 
 /* ---------------------------------------------------------------- impostazioni */
@@ -918,24 +935,24 @@ static void build_settings(void)
      * margine sufficiente perché la manopola non copra la scritta */
     char buf[8];
 
-    make_label(s_scr_settings, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 36, rv_str.brightness_day);
+    make_label(s_scr_settings, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 36, rv_str.brightness_day_short);
     snprintf(buf, sizeof(buf), "%u%%", st->bright_day);
-    s_lbl_val_day = make_label(s_scr_settings, &rv_font_14, COL_TEXT, LV_ALIGN_TOP_LEFT, 148, 36, buf);
-    s_sl_bright_day = make_slider(s_scr_settings, 1, 100, st->bright_day, 170, LV_ALIGN_TOP_LEFT, 16, 58);
+    s_lbl_val_day = make_label(s_scr_settings, &rv_font_14, COL_TEXT, LV_ALIGN_TOP_LEFT, 164, 36, buf);
+    s_sl_bright_day = make_slider(s_scr_settings, 1, 100, st->bright_day, 146, LV_ALIGN_TOP_LEFT, 16, 58);
     lv_obj_add_event_cb(s_sl_bright_day, on_bright_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(s_sl_bright_day, on_bright_changed, LV_EVENT_RELEASED, NULL);
 
-    make_label(s_scr_settings, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 88, rv_str.night_brightness);
+    make_label(s_scr_settings, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 88, rv_str.brightness_night_short);
     snprintf(buf, sizeof(buf), "%u%%", st->bright_night);
-    s_lbl_val_night = make_label(s_scr_settings, &rv_font_14, COL_TEXT, LV_ALIGN_TOP_LEFT, 148, 88, buf);
-    s_sl_bright_night = make_slider(s_scr_settings, 1, 100, st->bright_night, 170, LV_ALIGN_TOP_LEFT, 16, 110);
+    s_lbl_val_night = make_label(s_scr_settings, &rv_font_14, COL_TEXT, LV_ALIGN_TOP_LEFT, 164, 88, buf);
+    s_sl_bright_night = make_slider(s_scr_settings, 1, 100, st->bright_night, 146, LV_ALIGN_TOP_LEFT, 16, 110);
     lv_obj_add_event_cb(s_sl_bright_night, on_bright_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(s_sl_bright_night, on_bright_changed, LV_EVENT_RELEASED, NULL);
 
     make_label(s_scr_settings, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 140, rv_str.volume);
     snprintf(buf, sizeof(buf), "%u%%", st->volume);
-    s_lbl_val_vol = make_label(s_scr_settings, &rv_font_14, COL_TEXT, LV_ALIGN_TOP_LEFT, 148, 140, buf);
-    s_sl_volume = make_slider(s_scr_settings, 0, 100, st->volume, 170, LV_ALIGN_TOP_LEFT, 16, 162);
+    s_lbl_val_vol = make_label(s_scr_settings, &rv_font_14, COL_TEXT, LV_ALIGN_TOP_LEFT, 164, 140, buf);
+    s_sl_volume = make_slider(s_scr_settings, 0, 100, st->volume, 146, LV_ALIGN_TOP_LEFT, 16, 162);
     lv_obj_add_event_cb(s_sl_volume, on_volume_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(s_sl_volume, on_volume_changed, LV_EVENT_RELEASED, NULL);
 

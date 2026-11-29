@@ -77,6 +77,9 @@ typedef struct {
     const char *off;
     const char *tone;
     const char *brightness_day;
+    const char *brightness_day_short;
+    const char *brightness_night_short;
+    const char *auto_off_night;
     const char *weekday_short[7]; /* lun ... dom */
     const char *weekday_long[7];
     const char *month_short[12];

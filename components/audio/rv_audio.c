@@ -45,7 +45,11 @@ static const char *TAG = "rv_audio";
 #define KNOCK_ABS_DBFS (-55.0f) /* soglia assoluta sul segnale filtrato */
 #define KNOCK_ONSET_DB 10.0f    /* salto richiesto in 11 ms: distingue un urto da un rumore stazionario */
 #define KNOCK_HP_HZ 1500.0f     /* banda alta di confronto */
-#define KNOCK_LF_DOMINANCE_DB 8.0f /* un urto sul tavolo è quasi tutto in bassa frequenza */
+#define KNOCK_LF_DOMINANCE_DB 7.0f /* un urto sul tavolo è quasi tutto in bassa frequenza */
+/* Un gesto deve iniziare dopo un silenzio: la digitazione su una tastiera sullo
+ * stesso piano produce eventi isolati identici a un colpo (stesso livello, stesso
+ * spettro), ma in sequenza ravvicinata. */
+#define KNOCK_ISOLATION_MS 2500
 #define KNOCK_SUB 4             /* sotto-finestre per chunk (~11 ms ciascuna) */
 #define KNOCK_MON_GAIN_DB 24.0f /* guadagno d'ingresso in ascolto (meno rumore) */
 #define KNOCK_ST_G_DB 40.0f     /* guadagno d'ingresso per il self-test */
@@ -86,6 +90,7 @@ static float s_lp;         /* stato del filtro passa-basso */
 static float s_sub_prev = -120.0f; /* ultimo livello di sotto-finestra */
 static float s_hp_y, s_hp_x_prev;  /* stato del passa-alto (banda alta) */
 static uint32_t s_reject_log_ms;
+static uint32_t s_last_event_ms; /* ultimo evento rilevato (accettato o no) */
 static float s_floor_db = -60.0f;
 static uint32_t s_knock_last_ms;
 static uint32_t s_knock_first_ms;
@@ -372,6 +377,18 @@ static void knock_process(float db, float sub_db, float onset_db, float hf_db)
 
     if (above && (now - s_knock_last_ms) >= KNOCK_REFRACTORY_MS) {
         s_knock_last_ms = now;
+
+        /* Il secondo colpo di una coppia è ravvicinato per definizione: il vincolo
+         * di isolamento vale solo per INIZIARE un gesto. */
+        const bool starting = (s_knock_count == 0);
+        const uint32_t since_last = (s_last_event_ms == 0) ? UINT32_MAX : (now - s_last_event_ms);
+        const bool isolated = since_last >= KNOCK_ISOLATION_MS;
+        s_last_event_ms = now;
+        if (starting && !isolated) {
+            ESP_LOGI(TAG, "colpo ignorato: sequenza ravvicinata (%u ms dall'ultimo)", (unsigned)since_last);
+            return;
+        }
+
         const bool is_second = (s_knock_count > 0) && ((now - s_knock_first_ms) <= KNOCK_DOUBLE_MS);
         ESP_LOGI(TAG, "colpo: %.1f dBFS (attacco %.1f dB, basse-alte %.1f dB, fondo %.1f dBFS)%s", (double)sub_db,
                  (double)onset_db, (double)dominance, (double)s_floor_db, is_second ? " -> doppio" : "");

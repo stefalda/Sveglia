@@ -11,11 +11,11 @@ menu "Radiosveglia — display e touch"
 
     config RV_TOUCH_SWAP_XY
         bool "Touch: scambia X/Y"
-        default n
+        default y
         help
-            Il CST3530 di questa board riporta gia' le coordinate in landscape
-            (x 0..320, y 0..240): lo scambio NON serve e, se attivo, porta le
-            coordinate fuori schermo.
+            Il CST3530 riporta le coordinate in PORTRAIT (x 0..240, y 0..320)
+            mentre il display e' in landscape (320x240): lo scambio X/Y e'
+            necessario per avere tutto lo schermo raggiungibile.
 
     config RV_TOUCH_MIRROR_X
         bool "Touch: specchia X"
@@ -27,5 +27,13 @@ menu "Radiosveglia — display e touch"
         help
             Se il tocco risulta sfasato rispetto al disegno, provare le
             combinazioni di questi tre flag senza toccare il codice.
+
+    config RV_TOUCH_DEBUG
+        bool "Sonda diagnostica del touch (logga le coordinate grezze)"
+        default n
+        help
+            Legge il touch direttamente dal driver e logga le coordinate native.
+            Serve a determinare l'orientamento corretto del pannello. Da
+            disabilitare quando la mappatura e' a posto.
 
 endmenu

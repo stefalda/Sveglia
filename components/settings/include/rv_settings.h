@@ -15,7 +15,7 @@
 #include "esp_err.h"
 #include "rv_night.h"
 
-#define RV_SCHEMA_VERSION 10
+#define RV_SCHEMA_VERSION 12
 #define RV_TZ_LEN 48
 #define RV_SSID_LEN 32
 #define RV_PASS_LEN 64

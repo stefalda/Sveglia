@@ -53,6 +53,40 @@ static void report(const char *name, esp_err_t err)
     else ESP_LOGW(TAG, "%s unavailable: %s", name, esp_err_to_name(err));
 }
 
+#if CONFIG_RV_TOUCH_DEBUG
+/**
+ * Sonda diagnostica: legge il touch direttamente dal driver (senza passare da
+ * LVGL) e logga le coordinate che il controller riporta davvero. Serve a capire
+ * l'orientamento nativo quando i tap non arrivano alla UI.
+ */
+static void touch_debug_task(void *arg)
+{
+    (void)arg;
+    esp_lcd_touch_handle_t tp = bsp_touch_get_handle();
+    if (!tp) {
+        ESP_LOGW(TAG, "touch debug: handle assente");
+        vTaskDelete(NULL);
+        return;
+    }
+    bool was = false;
+    for (;;) {
+        if (esp_lcd_touch_read_data(tp) == ESP_OK) {
+            uint16_t x = 0, y = 0, strength = 0;
+            uint8_t points = 0;
+            const bool touched = esp_lcd_touch_get_coordinates(tp, &x, &y, &strength, &points, 1);
+            if (touched && points > 0) {
+                ESP_LOGI(TAG, "touch grezzo: x=%u y=%u", (unsigned)x, (unsigned)y);
+                was = true;
+            } else if (was) {
+                ESP_LOGI(TAG, "touch grezzo: rilasciato");
+                was = false;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(60));
+    }
+}
+#endif
+
 esp_err_t rv_board_apply_touch_flags(void)
 {
     esp_lcd_touch_handle_t tp = bsp_touch_get_handle();
@@ -157,6 +191,11 @@ esp_err_t rv_board_init(void)
     ESP_LOGI(TAG, "rotazione display %d, touch swap=%d mirror_x=%d mirror_y=%d", CONFIG_RV_DISPLAY_ROTATION,
              RV_TOUCH_SWAP, RV_TOUCH_MX, RV_TOUCH_MY);
     i2c_scan();
+#if CONFIG_RV_TOUCH_DEBUG
+    if (xTaskCreate(touch_debug_task, "touch_dbg", 3072, NULL, 4, NULL) != pdPASS) {
+        ESP_LOGW(TAG, "sonda touch non creata");
+    }
+#endif
     return ESP_OK;
 }
 

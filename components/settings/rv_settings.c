@@ -461,7 +461,8 @@ static void migrate_from_v8(const rv_settings_v8_t *old, rv_settings_t *out)
     out->temp_corr_max_dc = old->temp_corr_max_dc;
     out->knock_thr_cg = old->knock_thr_cg;
     out->auto_off_night = old->auto_off_night;
-    out->touch_flags = 0; /* vedi commento sopra */
+    /* touch_flags resta al default di config (settings_defaults): e' li' che si
+     * sceglie la mappatura corretta per questo pannello. */
     settings_sanitize(out);
 }
 
@@ -505,7 +506,7 @@ static esp_err_t settings_load_from_nvs(rv_settings_t *out)
                 nvs_close(h);
                 return ESP_OK;
             }
-            if (version == 8 || version == 9) {
+            if (version >= 8) { /* v8..v11: si riallineano i flag touch al default */
                 rv_settings_v8_t old;
                 memset(&old, 0, sizeof(old));
                 memcpy(&old, raw, (len < sizeof(old)) ? len : sizeof(old));

@@ -59,6 +59,7 @@ const rv_strings_t rv_str = {
     .rtc_ok = "RTC ok",
     .rtc_missing = "RTC n/d",
     .scan = "Scansiona",
+    .scan_failed = "scansione non riuscita, riprova",
     .scanning = "scansione reti…",
     .no_networks = "nessuna rete trovata",
     .networks = "reti, la più forte:",

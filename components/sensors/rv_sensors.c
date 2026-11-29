@@ -125,7 +125,7 @@ esp_err_t rv_sensors_init(void)
     }
 #endif
 
-    if (xTaskCreate(sensors_task, "rv_sensors", 4096, NULL, 3, NULL) != pdPASS) return ESP_ERR_NO_MEM;
+    if (xTaskCreate(sensors_task, "rv_sensors", 3072, NULL, 3, NULL) != pdPASS) return ESP_ERR_NO_MEM;
     return ESP_OK;
 }
 

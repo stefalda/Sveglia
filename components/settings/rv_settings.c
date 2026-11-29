@@ -230,7 +230,9 @@ static void settings_defaults(rv_settings_t *s)
     s->temp_corr_max_dc = -15; /* default: il display scalda ~1.5 °C al 100 % */
     /* soglia prudente: con la board appesa al cavo non c'è accoppiamento
      * meccanico e i colpi non arrivano; si abbassa quando c'è l'enclosure */
-    s->knock_thr_cg = 12;
+    /* 0 = gesti da colpo disattivati: con la board appesa al cavo non c'e'
+     * accoppiamento meccanico. Si attiva quando l'enclosure e' montata. */
+    s->knock_thr_cg = 0;
     s->auto_off_night = true;
     s->ring_timeout_s = RV_DEFAULT_RING_TIMEOUT_S;
     s->retry_delay_s = RV_DEFAULT_RETRY_DELAY_S;
@@ -534,6 +536,158 @@ static void migrate_from_v13(const rv_settings_v13_t *old, rv_settings_t *out)
     settings_sanitize(out);
 }
 
+
+/* ---------------------------------------------------------------- persistenza TLV
+ *
+ * Il blob e' una sequenza di campi etichettati: [magic][ver] poi per ogni campo
+ * [id:u8][len:u8][dati]. Un campo mancante tiene il default, un campo sconosciuto
+ * viene ignorato. Cosi' aggiungere/rimuovere campi NON puo' cancellare gli altri
+ * (con il vecchio blob-struct ogni cambio di schema rischiava di perdere tutto).
+ */
+#define SET_MAGIC 0xA5
+#define SET_VER 1
+
+enum {
+    F_TZ = 1,
+    F_SSID,
+    F_PASS,
+    F_BRIGHT_DAY,
+    F_BRIGHT_NIGHT,
+    F_NIGHT_START,
+    F_NIGHT_END,
+    F_AUTO_BRIGHT,
+    F_VOLUME,
+    F_SNOOZE,
+    F_PRESENCE_EN,
+    F_PRESENCE_TO,
+    F_CORR_MIN,
+    F_CORR_MAX,
+    F_TOUCH,
+    F_KNOCK,
+    F_AUTO_OFF,
+    F_RING,
+    F_RETRY,
+};
+
+static void tlv_put(uint8_t *buf, size_t cap, size_t *pos, uint8_t id, const void *data, uint8_t len)
+{
+    if (*pos + 2 + len > cap) return;
+    buf[(*pos)++] = id;
+    buf[(*pos)++] = len;
+    memcpy(buf + *pos, data, len);
+    *pos += len;
+}
+
+static size_t settings_encode(const rv_settings_t *s, uint8_t *buf, size_t cap)
+{
+    size_t pos = 0;
+    if (cap < 3) return 0;
+    buf[pos++] = SET_MAGIC;
+    buf[pos++] = SET_VER;
+    tlv_put(buf, cap, &pos, F_TZ, s->tz, (uint8_t)strnlen(s->tz, sizeof(s->tz) - 1));
+    tlv_put(buf, cap, &pos, F_SSID, s->wifi_ssid, (uint8_t)strnlen(s->wifi_ssid, sizeof(s->wifi_ssid) - 1));
+    tlv_put(buf, cap, &pos, F_PASS, s->wifi_pass, (uint8_t)strnlen(s->wifi_pass, sizeof(s->wifi_pass) - 1));
+    tlv_put(buf, cap, &pos, F_BRIGHT_DAY, &s->bright_day, 1);
+    tlv_put(buf, cap, &pos, F_BRIGHT_NIGHT, &s->bright_night, 1);
+    tlv_put(buf, cap, &pos, F_NIGHT_START, s->night_start_min, sizeof(s->night_start_min));
+    tlv_put(buf, cap, &pos, F_NIGHT_END, s->night_end_min, sizeof(s->night_end_min));
+    tlv_put(buf, cap, &pos, F_AUTO_BRIGHT, &s->auto_brightness, 1);
+    tlv_put(buf, cap, &pos, F_VOLUME, &s->volume, 1);
+    tlv_put(buf, cap, &pos, F_SNOOZE, &s->snooze_minutes, 1);
+    tlv_put(buf, cap, &pos, F_PRESENCE_EN, &s->presence_enabled, 1);
+    tlv_put(buf, cap, &pos, F_PRESENCE_TO, &s->presence_timeout_s, sizeof(s->presence_timeout_s));
+    tlv_put(buf, cap, &pos, F_CORR_MIN, &s->temp_corr_min_dc, 1);
+    tlv_put(buf, cap, &pos, F_CORR_MAX, &s->temp_corr_max_dc, 1);
+    tlv_put(buf, cap, &pos, F_TOUCH, &s->touch_flags, 1);
+    tlv_put(buf, cap, &pos, F_KNOCK, &s->knock_thr_cg, sizeof(s->knock_thr_cg));
+    tlv_put(buf, cap, &pos, F_AUTO_OFF, &s->auto_off_night, 1);
+    tlv_put(buf, cap, &pos, F_RING, &s->ring_timeout_s, sizeof(s->ring_timeout_s));
+    tlv_put(buf, cap, &pos, F_RETRY, &s->retry_delay_s, sizeof(s->retry_delay_s));
+    return pos;
+}
+
+static void settings_decode(rv_settings_t *s, const uint8_t *buf, size_t len)
+{
+    size_t pos = 2; /* salta magic e versione */
+    while (pos + 2 <= len) {
+        const uint8_t id = buf[pos++];
+        const uint8_t sz = buf[pos++];
+        if (pos + sz > len) break;
+        const uint8_t *d = buf + pos;
+        switch (id) {
+        case F_TZ:
+            if (sz < sizeof(s->tz)) {
+                memset(s->tz, 0, sizeof(s->tz));
+                memcpy(s->tz, d, sz);
+            }
+            break;
+        case F_SSID:
+            if (sz <= RV_SSID_LEN) {
+                memset(s->wifi_ssid, 0, sizeof(s->wifi_ssid));
+                memcpy(s->wifi_ssid, d, sz);
+            }
+            break;
+        case F_PASS:
+            if (sz <= RV_PASS_LEN) {
+                memset(s->wifi_pass, 0, sizeof(s->wifi_pass));
+                memcpy(s->wifi_pass, d, sz);
+            }
+            break;
+        case F_BRIGHT_DAY:
+            if (sz == 1) s->bright_day = d[0];
+            break;
+        case F_BRIGHT_NIGHT:
+            if (sz == 1) s->bright_night = d[0];
+            break;
+        case F_NIGHT_START:
+            if (sz == sizeof(s->night_start_min)) memcpy(s->night_start_min, d, sz);
+            break;
+        case F_NIGHT_END:
+            if (sz == sizeof(s->night_end_min)) memcpy(s->night_end_min, d, sz);
+            break;
+        case F_AUTO_BRIGHT:
+            if (sz == 1) s->auto_brightness = d[0] != 0;
+            break;
+        case F_VOLUME:
+            if (sz == 1) s->volume = d[0];
+            break;
+        case F_SNOOZE:
+            if (sz == 1) s->snooze_minutes = d[0];
+            break;
+        case F_PRESENCE_EN:
+            if (sz == 1) s->presence_enabled = d[0] != 0;
+            break;
+        case F_PRESENCE_TO:
+            if (sz == sizeof(s->presence_timeout_s)) memcpy(&s->presence_timeout_s, d, sz);
+            break;
+        case F_CORR_MIN:
+            if (sz == 1) s->temp_corr_min_dc = (int8_t)d[0];
+            break;
+        case F_CORR_MAX:
+            if (sz == 1) s->temp_corr_max_dc = (int8_t)d[0];
+            break;
+        case F_TOUCH:
+            if (sz == 1) s->touch_flags = d[0];
+            break;
+        case F_KNOCK:
+            if (sz == sizeof(s->knock_thr_cg)) memcpy(&s->knock_thr_cg, d, sz);
+            break;
+        case F_AUTO_OFF:
+            if (sz == 1) s->auto_off_night = d[0] != 0;
+            break;
+        case F_RING:
+            if (sz == sizeof(s->ring_timeout_s)) memcpy(&s->ring_timeout_s, d, sz);
+            break;
+        case F_RETRY:
+            if (sz == sizeof(s->retry_delay_s)) memcpy(&s->retry_delay_s, d, sz);
+            break;
+        default:
+            break; /* campo sconosciuto: ignorato */
+        }
+        pos += sz;
+    }
+}
+
 static esp_err_t settings_load_from_nvs(rv_settings_t *out)
 {
     nvs_handle_t h;
@@ -543,47 +697,19 @@ static esp_err_t settings_load_from_nvs(rv_settings_t *out)
 
     size_t len = 0;
     err = nvs_get_blob(h, NVS_KEY, NULL, &len);
-    if (err == ESP_OK && len >= 4 && len <= sizeof(rv_settings_t) + 64) {
-        uint8_t raw[sizeof(rv_settings_t) + 64];
+    if (err == ESP_OK && len >= 3 && len <= 1024) {
+        uint8_t raw[1024];
         size_t got = len;
         err = nvs_get_blob(h, NVS_KEY, raw, &got);
-        if (err == ESP_OK) {
-            len = got;
-            uint32_t version = 0;
-            memcpy(&version, raw, sizeof(version));
-
-            if (version == RV_SCHEMA_VERSION) {
-                memset(out, 0, sizeof(*out));
-                memcpy(out, raw, (len < sizeof(*out)) ? len : sizeof(*out));
-                nvs_close(h);
-                return ESP_OK;
-            }
-            if (version == 13) {
-                rv_settings_v13_t old;
-                memset(&old, 0, sizeof(old));
-                memcpy(&old, raw, (len < sizeof(old)) ? len : sizeof(old));
-                (void)migrate_from_v13(&old, out);
-                (void)rv_settings_save(out);
-                nvs_close(h);
-                return ESP_OK;
-            }
-            if (version >= 8) { /* v8..v11: si riallineano i flag touch al default */
-                rv_settings_v8_t old;
-                memset(&old, 0, sizeof(old));
-                memcpy(&old, raw, (len < sizeof(old)) ? len : sizeof(old));
-                (void)migrate_from_v8(&old, out);
-                (void)rv_settings_save(out);
-                nvs_close(h);
-                return ESP_OK;
-            }
-            /* versioni piu' vecchie: si tengono i campi comuni e si riparte dai
-             * default per il resto (la migrazione e' gia' avvenuta nei formati
-             * precedenti, qui basta non perdere la configurazione Wi-Fi/tarature) */
-            if (version >= 5) {
-                LOAD_LEGACY(rv_settings_v8_t, migrate_from_v8);
-            }
-            ESP_LOGW(TAG, "schema_version %u sconosciuta: default", (unsigned)version);
+        nvs_close(h);
+        if (err != ESP_OK) return err;
+        if (raw[0] == SET_MAGIC) {
+            settings_defaults(out); /* i campi assenti restano ai default */
+            settings_decode(out, raw, got);
+            return ESP_OK;
         }
+        ESP_LOGW(TAG, "formato impostazioni non riconosciuto: default");
+        return ESP_ERR_INVALID_VERSION;
     }
     nvs_close(h);
     return ESP_ERR_INVALID_VERSION;
@@ -601,7 +727,13 @@ esp_err_t rv_settings_save(const rv_settings_t *s)
     nvs_handle_t h;
     err = nvs_open(NVS_NS, NVS_READWRITE, &h);
     if (err != ESP_OK) return err;
-    err = nvs_set_blob(h, NVS_KEY, &cfg, sizeof(cfg));
+    uint8_t buf[512];
+    const size_t n = settings_encode(&cfg, buf, sizeof(buf));
+    if (n == 0) {
+        nvs_close(h);
+        return ESP_ERR_NO_MEM;
+    }
+    err = nvs_set_blob(h, NVS_KEY, buf, n);
     if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
     if (err != ESP_OK) {

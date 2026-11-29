@@ -9,6 +9,7 @@
 #include "bsp/esp-bsp.h"
 #include "esp_log.h"
 #include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "lvgl.h"
@@ -1103,7 +1104,7 @@ static void update_info_screen(void)
              "Umidità: %.0f%%   Batteria: %.2fV\n"
              "Luminosità: %u%% / %u%%   Volume: %u%%\n"
              "Notte: %s   Fuso: %s\n"
-             "Heap libero: %u KB   Uptime: %lu s",
+             "Heap: %u KB tot, %u KB interna\nUptime: %lu s",
              rv_str.app_title, desc->version, desc->idf_ver, rv_net_connected() ? "connesso" : "offline",
              rv_net_connected() ? " " : "", rv_net_connected() ? rv_net_ip_str() : "",
              rv_clock_ntp_synced() ? rv_str.ntp_ok : rv_str.ntp_wait,
@@ -1111,7 +1112,8 @@ static void update_info_screen(void)
              (double)display_temp(&sens), (double)sens.temperature_c, (double)sens.imu_temp_c,
              (double)sens.humidity_pct, (double)rv_board_battery_voltage(), (unsigned)st->bright_day,
              (unsigned)st->bright_night, (unsigned)st->volume, night, st->tz,
-             (unsigned)(esp_get_free_heap_size() / 1024), (unsigned long)(esp_timer_get_time() / 1000000));
+             (unsigned)(esp_get_free_heap_size() / 1024), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned long)(esp_timer_get_time() / 1000000));
     lv_label_set_text(s_lbl_info, buf);
 }
 
@@ -1163,7 +1165,16 @@ static void wifi_scan_task(void *arg)
 {
     (void)arg;
     rv_net_ap_t aps[RV_NET_SCAN_MAX];
-    int n = rv_net_scan(aps, RV_NET_SCAN_MAX);
+    const int n = rv_net_scan(aps, RV_NET_SCAN_MAX);
+    if (n < 0) {
+        ESP_LOGW(TAG, "scansione non riuscita");
+        if (bsp_display_lock(1000)) {
+            lv_label_set_text(s_lbl_wifi_status, rv_str.scan_failed);
+            bsp_display_unlock();
+        }
+        vTaskDelete(NULL);
+        return;
+    }
     ESP_LOGI(TAG, "scan: %d reti", n);
     for (int i = 0; i < n; i++) {
         ESP_LOGI(TAG, "  \"%s\" ch=%u rssi=%d auth=%u", aps[i].ssid, aps[i].channel, aps[i].rssi, aps[i].authmode);
@@ -1766,10 +1777,11 @@ static void tick_cb(lv_timer_t *t)
             rv_sensors_get(&s);
             rv_alarm_state_t as;
             rv_alarm_get_state(&as);
-            ESP_LOGI(TAG, "hb %s T=%.1f (raw %.1f) H=%.0f imu=%.1f next=%ld ring=%d snoozed=%d fino=%ld bright=%d disp=%d heap=%u",
+            ESP_LOGI(TAG, "hb %s T=%.1f (raw %.1f) H=%.0f next=%ld ring=%d snoozed=%d bright=%d disp=%d heapT=%u heapI=%u",
                      clock_txt, (double)display_temp(&s), (double)s.temperature_c, (double)s.humidity_pct,
-                     (double)s.imu_temp_c, (long)as.next_at, (int)as.ringing, (int)as.snoozed, (long)as.snooze_until,
-                     rv_board_brightness_get(), (int)rv_display_mode(), (unsigned)esp_get_free_heap_size());
+                     (long)as.next_at, (int)as.ringing, (int)as.snoozed, rv_board_brightness_get(),
+                     (int)rv_display_mode(), (unsigned)(esp_get_free_heap_size() / 1024),
+                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
         }
     }
 #endif

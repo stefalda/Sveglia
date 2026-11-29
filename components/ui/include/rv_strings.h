@@ -65,6 +65,7 @@ typedef struct {
     const char *rtc_ok;
     const char *rtc_missing;
     const char *scan;
+    const char *scan_failed;
     const char *scanning;
     const char *no_networks;
     const char *networks;

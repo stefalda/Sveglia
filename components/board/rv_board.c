@@ -235,7 +235,7 @@ esp_err_t rv_board_init(void)
     ESP_LOGI(TAG, "rotazione display %d, touch swap=%d mirror_x=%d mirror_y=%d", CONFIG_RV_DISPLAY_ROTATION,
              RV_TOUCH_SWAP, RV_TOUCH_MX, RV_TOUCH_MY);
     i2c_scan();
-    if (xTaskCreate(touch_watchdog_task, "touch_wd", 3072, NULL, 2, NULL) != pdPASS) {
+    if (xTaskCreate(touch_watchdog_task, "touch_wd", 2560, NULL, 2, NULL) != pdPASS) {
         ESP_LOGW(TAG, "watchdog touch non creato");
     }
     return ESP_OK;

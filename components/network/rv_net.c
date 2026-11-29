@@ -1,11 +1,13 @@
 #include "rv_net.h"
 
 #include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "bsp/esp-bsp.h"
 #include "esp_event.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_netif_sntp.h"
 #include "esp_wifi.h"
@@ -141,6 +143,18 @@ static void on_ip_event(void *arg, esp_event_base_t base, int32_t id, void *data
     }
     s_connected = true;
     s_backoff_ms = RETRY_MIN_MS;
+
+    /* diagnosi: verifica che la scansione funzioni anche da connesso */
+    static bool scan_checked;
+    if (!scan_checked) {
+        scan_checked = true;
+        rv_net_ap_t aps[8];
+        const int n = rv_net_scan(aps, 8);
+        ESP_LOGW(TAG, "scan diagnostica (da connesso): %d reti", n);
+        for (int i = 0; i < n && i < 5; i++) {
+            ESP_LOGW(TAG, "  \"%s\" ch=%u rssi=%d", aps[i].ssid, aps[i].channel, aps[i].rssi);
+        }
+    }
     if (s_sntp_task_running) return;
     s_sntp_task_running = true;
     if (xTaskCreate(sntp_sync_task, "rv_sntp", 4096, NULL, 3, NULL) != pdPASS) {
@@ -168,7 +182,11 @@ esp_err_t rv_net_init(void)
     if (s_started) return ESP_OK;
     maybe_provision();
 
-    if (xTaskCreate(retry_task, "rv_net", 3072, NULL, 3, &s_retry_task) != pdPASS) return ESP_ERR_NO_MEM;
+    if (xTaskCreate(retry_task, "rv_net", 3072, NULL, 3, &s_retry_task) != pdPASS) {
+        ESP_LOGE(TAG, "task rete non creato (heap interno libero %u KB)",
+                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+        return ESP_ERR_NO_MEM;
+    }
 
     ESP_ERROR_CHECK(esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi_event, NULL, NULL));
     ESP_ERROR_CHECK(esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_ip_event, NULL, NULL));
@@ -187,12 +205,22 @@ esp_err_t rv_net_init(void)
     cfg.sta.pmf_cfg.capable = true;
 
     esp_err_t err = esp_wifi_set_storage(WIFI_STORAGE_RAM);
-    if (err != ESP_OK) return err;
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "set_storage: %s", esp_err_to_name(err));
+        return err;
+    }
     err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
-    if (err != ESP_OK) return err;
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "set_config: %s (ssid\"%s\" len %u)", esp_err_to_name(err), st.wifi_ssid,
+                 (unsigned)strlen(st.wifi_ssid));
+        return err;
+    }
 
     err = bsp_wifi_start();
-    if (err != ESP_OK) return err;
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "wifi_start: %s", esp_err_to_name(err));
+        return err;
+    }
 
     s_started = true;
     ESP_LOGI(TAG, "Wi-Fi avviato, SSID \"%s\"", st.wifi_ssid);
@@ -222,15 +250,23 @@ esp_err_t rv_net_set_credentials(const char *ssid, const char *pass)
 
 int rv_net_scan(rv_net_ap_t *out, int max)
 {
-    if (!out || max <= 0) return 0;
+    if (!out || max <= 0) return -1;
     wifi_scan_config_t scan = {.show_hidden = true};
+
+    /* Il driver rifiuta la scansione se sta associando: si riprova una volta. */
     esp_err_t err = esp_wifi_scan_start(&scan, true);
     if (err != ESP_OK) {
+        ESP_LOGW(TAG, "scan: primo tentativo fallito (%s), riprovo", esp_err_to_name(err));
+        vTaskDelay(pdMS_TO_TICKS(400));
+        err = esp_wifi_scan_start(&scan, true);
+    }
+    if (err != ESP_OK) {
         ESP_LOGW(TAG, "scan fallita: %s", esp_err_to_name(err));
-        return 0;
+        return -1;
     }
     uint16_t num = 0;
     esp_wifi_scan_get_ap_num(&num);
+    ESP_LOGI(TAG, "scan: %u AP grezzi", num);
     if (num == 0) return 0;
     if (num > RV_NET_SCAN_MAX) num = RV_NET_SCAN_MAX;
     wifi_ap_record_t *aps = calloc(num, sizeof(wifi_ap_record_t));

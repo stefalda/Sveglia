@@ -259,7 +259,7 @@ esp_err_t rv_alarm_init(void)
     recalc_locked(rv_clock_now());
     xSemaphoreGive(s_lock);
 
-    if (xTaskCreate(alarm_task, "rv_alarm", 4096, NULL, 5, NULL) != pdPASS) return ESP_ERR_NO_MEM;
+    if (xTaskCreate(alarm_task, "rv_alarm", 3072, NULL, 5, NULL) != pdPASS) return ESP_ERR_NO_MEM;
     return ESP_OK;
 }
 

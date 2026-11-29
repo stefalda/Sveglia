@@ -6,6 +6,7 @@
 
 #include "bsp/esp-bsp.h"
 #include "esp_codec_dev.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -95,8 +96,10 @@ static volatile uint32_t s_ramp_ms;
 static volatile uint32_t s_start_vol;
 static volatile uint8_t s_cur_vol;
 
-static int16_t s_pcm[CHUNK_FRAMES * RV_AUDIO_CHANNELS];
-static int16_t s_mic[CHUNK_FRAMES * RV_AUDIO_CHANNELS];
+/* I buffer di lavoro stanno in PSRAM: la RAM interna serve ai task e al Wi-Fi.
+ * (esp_codec_dev copia i dati nel proprio buffer DMA, quindi va bene.) */
+static int16_t *s_pcm;
+static int16_t *s_mic;
 
 /* stato monitoraggio colpi */
 static volatile bool s_monitor;
@@ -626,12 +629,20 @@ static void audio_task(void *arg)
 
 esp_err_t rv_audio_init(void)
 {
+    if (!s_pcm) {
+        s_pcm = heap_caps_malloc(CHUNK_FRAMES * RV_AUDIO_CHANNELS * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+        s_mic = heap_caps_malloc(CHUNK_FRAMES * RV_AUDIO_CHANNELS * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+        if (!s_pcm || !s_mic) {
+            ESP_LOGE(TAG, "buffer audio non allocati in PSRAM");
+            return ESP_ERR_NO_MEM;
+        }
+    }
     s_codec = bsp_audio_codec_speaker_init();
     if (!s_codec) {
         ESP_LOGW(TAG, "codec ES8311 non disponibile: audio disabilitato");
         return ESP_ERR_NOT_FOUND;
     }
-    if (xTaskCreate(audio_task, "rv_audio", 4096, NULL, 6, &s_task) != pdPASS) return ESP_ERR_NO_MEM;
+    if (xTaskCreate(audio_task, "rv_audio", 3072, NULL, 6, &s_task) != pdPASS) return ESP_ERR_NO_MEM;
     ESP_LOGI(TAG, "audio pronto (%d Hz, %d ch)", RV_AUDIO_RATE, RV_AUDIO_CHANNELS);
     return ESP_OK;
 }

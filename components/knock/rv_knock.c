@@ -128,7 +128,11 @@ esp_err_t rv_knock_init(void)
     ESP_LOGI(TAG, "IMU: |a| a riposo %.2f (unità del driver), accel %.2f/%.2f/%.2f", (double)mag,
              (double)probe.accel_x, (double)probe.accel_y, (double)probe.accel_z);
 
-    if (xTaskCreate(knock_task, "rv_knock", 4096, NULL, 3, NULL) != pdPASS) return ESP_ERR_NO_MEM;
+    if (rv_settings_ptr()->knock_thr_cg == 0) {
+        ESP_LOGI(TAG, "gesti da colpo disattivati (soglia 0): nessun task");
+        return ESP_OK;
+    }
+    if (xTaskCreate(knock_task, "rv_knock", 3072, NULL, 3, NULL) != pdPASS) return ESP_ERR_NO_MEM;
     s_running = true;
     ESP_LOGI(TAG, "rilevamento colpi da accelerometro attivo (100 Hz)");
     return ESP_OK;

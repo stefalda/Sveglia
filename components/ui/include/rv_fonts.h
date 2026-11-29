@@ -18,5 +18,6 @@ LV_FONT_DECLARE(rv_font_28)
 LV_FONT_DECLARE(rv_font_48)
 LV_FONT_DECLARE(rv_font_64)
 /* icone: Font Awesome free solid, stessi codepoint di LV_SYMBOL_* */
+LV_FONT_DECLARE(rv_icons_16)
 LV_FONT_DECLARE(rv_icons_20)
 LV_FONT_DECLARE(rv_icons_28)

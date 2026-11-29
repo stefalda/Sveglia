@@ -70,7 +70,8 @@ static lv_obj_t *s_ta_ssid, *s_ta_pass, *s_kb, *s_lbl_wifi_status;
 /* touch */
 static lv_obj_t *s_touch_btn[3], *s_marker, *s_lbl_touch_coord;
 /* sensori */
-static lv_obj_t *s_lbl_sens_temp, *s_lbl_sens_detail, *s_sl_temp_off, *s_lbl_temp_corr;
+static lv_obj_t *s_lbl_sens_temp, *s_lbl_sens_detail, *s_sl_temp_off, *s_lbl_temp_corr, *s_lbl_temp_off;
+static bool s_temp_dirty;
 /* sveglia attiva */
 static lv_obj_t *s_ring_time, *s_ring_days, *s_lbl_ring_snooze;
 static lv_obj_t *s_wake_layer;
@@ -656,6 +657,12 @@ static void on_night_back(lv_event_t *e)
 {
     (void)e;
     if (s_night_dirty) night_store_from_rollers();
+    if (s_temp_dirty) {
+        rv_settings_t st;
+        rv_settings_get(&st);
+        (void)rv_settings_save(&st);
+        s_temp_dirty = false;
+    }
     load_screen(s_scr_settings);
 }
 
@@ -920,18 +927,68 @@ static void build_wifi(void)
 
 /* ---------------------------------------------------------------- sensori */
 
+static float display_temp(const rv_sensors_t *s);
+
+static void temp_apply(int8_t dc, bool save)
+{
+    rv_settings_t st;
+    rv_settings_get(&st);
+    if (dc < -100) dc = -100;
+    if (dc > 100) dc = 100;
+    st.temp_offset_dc = dc;
+    if (save) {
+        (void)rv_settings_save(&st);
+        s_temp_dirty = false;
+    } else {
+        s_temp_dirty = true;
+    }
+}
+
+static void temp_refresh(void)
+{
+    int8_t dc = rv_settings_ptr()->temp_offset_dc;
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%+.1f °C", (double)dc / 10.0);
+    lv_label_set_text(s_lbl_temp_off, buf);
+    lv_slider_set_value(s_sl_temp_off, dc, LV_ANIM_OFF);
+
+    rv_sensors_t s;
+    rv_sensors_get(&s);
+    snprintf(buf, sizeof(buf), "%.1f°C", (double)display_temp(&s));
+    lv_label_set_text(s_lbl_temp_corr, buf);
+}
+
+static void on_temp_step(lv_event_t *e)
+{
+    int delta = (int)(intptr_t)lv_event_get_user_data(e);
+    rv_settings_t st;
+    rv_settings_get(&st);
+    temp_apply((int8_t)(st.temp_offset_dc + delta), false);
+    temp_refresh();
+}
+
 static void on_temp_offset(lv_event_t *e)
 {
     lv_obj_t *sl = lv_event_get_target_obj(e);
-    rv_settings_t st;
-    rv_settings_get(&st);
-    st.temp_offset_dc = (int8_t)lv_slider_get_value(sl);
-    if (lv_event_get_code(e) == LV_EVENT_RELEASED) (void)rv_settings_save(&st);
+    temp_apply((int8_t)lv_slider_get_value(sl), false);
+    temp_refresh();
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) {
+        rv_settings_t st;
+        rv_settings_get(&st);
+        (void)rv_settings_save(&st);
+        s_temp_dirty = false;
+    }
 }
 
 static void on_sensors_back(lv_event_t *e)
 {
     (void)e;
+    if (s_temp_dirty) {
+        rv_settings_t st;
+        rv_settings_get(&st);
+        (void)rv_settings_save(&st);
+        s_temp_dirty = false;
+    }
     load_screen(s_scr_settings);
 }
 
@@ -944,16 +1001,39 @@ static void build_sensors(void)
     lv_obj_t *back = make_button(s_scr_sensors, rv_str.back, 84, 32, COL_PANEL_HI, on_sensors_back, NULL);
     lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -12, 2);
 
-    s_lbl_sens_temp = make_label(s_scr_sensors, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 16, 44, "--");
-    s_lbl_sens_detail = make_label(s_scr_sensors, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 76, "");
+    s_lbl_sens_temp = make_label(s_scr_sensors, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 16, 36, "--");
+    s_lbl_sens_detail = make_label(s_scr_sensors, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 66, "");
 
-    make_label(s_scr_sensors, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 112, rv_str.temp_offset);
-    s_sl_temp_off = make_slider(s_scr_sensors, -50, 50, 0, 200, LV_ALIGN_TOP_LEFT, 16, 132);
+    /* valore corretto: è quello che compare sulla home */
+    s_lbl_temp_corr = make_label(s_scr_sensors, &rv_font_28, COL_OK, LV_ALIGN_TOP_LEFT, 16, 86, "--");
+
+    make_label(s_scr_sensors, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 126, rv_str.temp_offset);
+
+    /* riga di fine tuning: − valore + (passi esatti da 0,1 °C) */
+    lv_obj_t *step = lv_obj_create(s_scr_sensors);
+    lv_obj_set_size(step, 260, 46);
+    lv_obj_align(step, LV_ALIGN_TOP_MID, 0, 144);
+    lv_obj_set_style_bg_opa(step, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(step, 0, 0);
+    lv_obj_set_style_pad_all(step, 0, 0);
+    lv_obj_set_style_pad_column(step, 14, 0);
+    lv_obj_remove_flag(step, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_flex_flow(step, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(step, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    lv_obj_t *minus = make_icon_button(step, LV_SYMBOL_MINUS, &rv_icons_28, 44, COL_PANEL_HI, NULL);
+    lv_obj_add_event_cb(minus, on_temp_step, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
+
+    s_lbl_temp_off = make_label_auto(step, &rv_font_28, COL_TEXT, "+0.0 °C");
+
+    lv_obj_t *plus = make_icon_button(step, LV_SYMBOL_PLUS, &rv_icons_28, 44, COL_PANEL_HI, NULL);
+    lv_obj_add_event_cb(plus, on_temp_step, LV_EVENT_CLICKED, (void *)(intptr_t)1);
+
+    s_sl_temp_off = make_slider(s_scr_sensors, -100, 100, 0, 260, LV_ALIGN_TOP_MID, 0, 198);
     lv_obj_add_event_cb(s_sl_temp_off, on_temp_offset, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(s_sl_temp_off, on_temp_offset, LV_EVENT_RELEASED, NULL);
 
-    s_lbl_temp_corr = make_label(s_scr_sensors, &rv_font_20, COL_OK, LV_ALIGN_TOP_LEFT, 16, 158, "--");
-    make_label(s_scr_sensors, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 196, rv_str.temp_hint);
+    make_label(s_scr_sensors, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 216, rv_str.temp_hint);
 }
 
 /* ---------------------------------------------------------------- touch */
@@ -1207,16 +1287,14 @@ static void update_sensors_screen(void)
     lv_label_set_text(s_lbl_sens_temp, buf);
 
     if (s.imu_temp_valid) {
-        snprintf(buf, sizeof(buf), "die IMU %.1f°C   offset %+.1f°C   lux %.0f", (double)s.imu_temp_c,
-                 (double)rv_settings_ptr()->temp_offset_dc / 10.0f, (double)s.lux);
+        snprintf(buf, sizeof(buf), "die IMU %.1f°C   (max %s)  lux %.0f", (double)s.imu_temp_c, "+10.0 °C",
+                 (double)s.lux);
     } else {
-        snprintf(buf, sizeof(buf), "die IMU %s   offset %+.1f°C", rv_str.none,
-                 (double)rv_settings_ptr()->temp_offset_dc / 10.0f);
+        snprintf(buf, sizeof(buf), "die IMU %s", rv_str.none);
     }
     lv_label_set_text(s_lbl_sens_detail, buf);
 
-    snprintf(buf, sizeof(buf), "%.1f°C", (double)display_temp(&s));
-    lv_label_set_text(s_lbl_temp_corr, buf);
+    temp_refresh();
 }
 
 static void tick_cb(lv_timer_t *t)
@@ -1229,6 +1307,12 @@ static void tick_cb(lv_timer_t *t)
     if (++counter % 8) return; /* il resto a ~0,5 Hz */
 
     if (s_night_dirty) night_store_from_rollers();
+    if (s_temp_dirty) {
+        rv_settings_t st;
+        rv_settings_get(&st);
+        (void)rv_settings_save(&st);
+        s_temp_dirty = false;
+    }
 
     lv_obj_t *active = lv_screen_active();
     if (active == s_scr_settings) update_settings_info();

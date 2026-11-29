@@ -134,7 +134,7 @@ esp_err_t rv_settings_validate(const rv_settings_t *s)
     if (s->volume > 100) return ESP_ERR_INVALID_ARG;
     if (s->snooze_minutes < 1 || s->snooze_minutes > 30) return ESP_ERR_INVALID_ARG;
     if (s->presence_timeout_s < 10 || s->presence_timeout_s > 3600) return ESP_ERR_INVALID_ARG;
-    if (s->temp_offset_dc < -50 || s->temp_offset_dc > 50) return ESP_ERR_INVALID_ARG;
+    if (s->temp_offset_dc < -100 || s->temp_offset_dc > 100) return ESP_ERR_INVALID_ARG;
     if (s->touch_flags & 0xF8) return ESP_ERR_INVALID_ARG;
     if (s->wifi_ssid[RV_SSID_LEN] != '\0') return ESP_ERR_INVALID_ARG;
     if (s->wifi_pass[RV_PASS_LEN] != '\0') return ESP_ERR_INVALID_ARG;
@@ -157,8 +157,8 @@ static void settings_sanitize(rv_settings_t *s)
     s->volume = clamp_u8(s->volume, 0, 100);
     s->snooze_minutes = clamp_u8(s->snooze_minutes, 1, 30);
     s->presence_timeout_s = clamp_u16(s->presence_timeout_s, 10, 3600);
-    if (s->temp_offset_dc < -50) s->temp_offset_dc = -50;
-    if (s->temp_offset_dc > 50) s->temp_offset_dc = 50;
+    if (s->temp_offset_dc < -100) s->temp_offset_dc = -100;
+    if (s->temp_offset_dc > 100) s->temp_offset_dc = 100;
     s->touch_flags &= 0x07;
 }
 

@@ -54,7 +54,7 @@ typedef struct {
     uint16_t presence_timeout_s;     /* 10..3600 */
 
     /* Correzione della temperatura SHTC3: il sensore è vicino al display e
-     * legge qualche grado in più. In decimi di °C, -50..+50 (±5,0 °C). */
+     * legge qualche grado in più. In decimi di °C, -100..+100 (±10,0 °C). */
     int8_t temp_offset_dc;
 
     /* Mappatura del touch (bit0 swap_xy, bit1 mirror_x, bit2 mirror_y).

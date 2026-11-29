@@ -319,10 +319,21 @@ static void knock_process(float db)
             s_knock_count = 0;
             if (s_knock_cb) s_knock_cb(2);
         } else {
+            /* il singolo NON viene applicato subito: si aspetta la finestra del
+             * doppio, così "due colpi" è sempre il gesto fisso/spento e non
+             * dipende dallo stato in cui si trovava lo schermo. */
             s_knock_count = 1;
             s_knock_first_ms = now;
-            if (s_knock_cb) s_knock_cb(1);
         }
+    }
+}
+
+/** Emette il colpo singolo quando la finestra del doppio è scaduta. */
+static void knock_tick(void)
+{
+    if (s_knock_count == 1 && (now_ms() - s_knock_first_ms) > KNOCK_DOUBLE_MS) {
+        s_knock_count = 0;
+        if (s_knock_cb) s_knock_cb(1);
     }
 }
 
@@ -361,6 +372,7 @@ static void monitor_step(void)
     }
 #endif
     knock_process(db);
+    knock_tick();
 }
 
 static bool pattern_finished(void)

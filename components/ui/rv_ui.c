@@ -231,6 +231,15 @@ static void sync_wake_layer(void)
  * dove è sicuro chiamare lv_screen_active(). */
 static volatile int s_pending_knock;
 
+static const char *display_mode_name(rv_display_mode_t m)
+{
+    switch (m) {
+    case RV_DISPLAY_OFF: return "spento";
+    case RV_DISPLAY_TIMED: return "acceso 10s";
+    default: return "sempre acceso";
+    }
+}
+
 static void on_knock(int knocks)
 {
     s_pending_knock = knocks;
@@ -248,17 +257,20 @@ static void tap_poll_cb(lv_timer_t *t)
     const int knocks = s_pending_knock;
     if (knocks) {
         s_pending_knock = 0;
+        const rv_display_mode_t before = rv_display_mode();
         if (knocks >= 2) {
             const bool allowed = !rv_display_is_on() || (lv_screen_active() == s_scr_home);
             if (allowed) {
-                ESP_LOGI(TAG, "colpo doppio sul tavolo");
                 rv_display_double_tap();
+                ESP_LOGI(TAG, "colpo doppio: %s -> %s", display_mode_name(before),
+                         display_mode_name(rv_display_mode()));
             } else {
                 ESP_LOGI(TAG, "colpo doppio ignorato (schermata di impostazione)");
             }
         } else {
-            ESP_LOGI(TAG, "colpo sul tavolo: schermo acceso 10 s");
             rv_display_tap();
+            ESP_LOGI(TAG, "colpo singolo: %s -> %s", display_mode_name(before),
+                     display_mode_name(rv_display_mode()));
         }
     }
 

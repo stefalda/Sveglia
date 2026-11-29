@@ -39,10 +39,13 @@ static const char *TAG = "rv_audio";
  * impulso a bassa frequenza, quindi si filtra passa-basso e si confronta il
  * livello con il fondo adattivo. */
 #define KNOCK_LP_HZ 250.0f
-#define KNOCK_ABS_DBFS (-35.0f) /* soglia assoluta sul segnale filtrato */
+/* Misure sul campo (guadagno 24 dB): fondo -77 dBFS, rumore di stanza fino a
+ * -66 dBFS, colpi sul comodino -38..-52 dBFS. La soglia sta 20 dB sopra il fondo
+ * con un minimo assoluto prudente. */
+#define KNOCK_ABS_DBFS (-55.0f) /* soglia assoluta sul segnale filtrato */
 #define KNOCK_MON_GAIN_DB 24.0f /* guadagno d'ingresso in ascolto (meno rumore) */
 #define KNOCK_ST_G_DB 40.0f     /* guadagno d'ingresso per il self-test */
-#define KNOCK_MARGIN_DB 10.0f   /* sopra il fondo di rumore */
+#define KNOCK_MARGIN_DB 20.0f   /* sopra il fondo di rumore */
 #define KNOCK_REFRACTORY_MS 200 /* isola la coda dello stesso colpo */
 #define KNOCK_DOUBLE_MS 450     /* finestra per il colpo doppio (come il touch) */
 #define KNOCK_OPEN_GRACE_MS 450 /* assestamento dopo l'apertura del codec */

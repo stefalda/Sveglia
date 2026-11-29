@@ -56,7 +56,8 @@ static const char *TAG = "rv_ui";
 
 static lv_obj_t *s_scr_alarm_cfg;
 static lv_obj_t *s_scr_home, *s_scr_alarms, *s_scr_edit, *s_scr_night, *s_scr_settings, *s_scr_wifi, *s_scr_sensors,
-    *s_scr_audio, *s_scr_ring;
+    *s_scr_audio, *s_scr_display, *s_scr_ring;
+static lv_obj_t *s_sw_flip, *s_lbl_flip_state;
 
 /* home */
 static lv_obj_t *s_lbl_time, *s_lbl_date, *s_lbl_env, *s_lbl_next, *s_lbl_bell_row;
@@ -904,6 +905,7 @@ static void build_night(void)
 static float display_temp(const rv_sensors_t *s);
 static void update_sensors_screen(void);
 static void update_info_screen(void);
+static void flip_refresh(void);
 
 /** Slider giorno/notte: aggiorna la RAM subito, persiste al rilascio e applica
  *  la luminosità solo se è quello il modo attivo in questo momento. */
@@ -1001,6 +1003,15 @@ static void on_settings_wifi(lv_event_t *e)
 
 static void touch_restyle(void);
 
+static void on_settings_display(lv_event_t *e)
+{
+    (void)e;
+    flip_refresh();
+    load_screen(s_scr_display);
+}
+
+static void on_settings_display(lv_event_t *e);
+
 static void on_settings_info(lv_event_t *e)
 {
     (void)e;
@@ -1064,6 +1075,8 @@ static void build_settings(void)
     lv_obj_align(b_sens, LV_ALIGN_TOP_RIGHT, -12, 138);
     lv_obj_t *b_info = make_button(s_scr_settings, rv_str.info, 108, 30, COL_PANEL_HI, on_settings_info, NULL);
     lv_obj_align(b_info, LV_ALIGN_TOP_RIGHT, -12, 174);
+    lv_obj_t *b_disp = make_button(s_scr_settings, rv_str.display, 108, 28, COL_PANEL_HI, on_settings_display, NULL);
+    lv_obj_align(b_disp, LV_ALIGN_TOP_RIGHT, -12, 208);
 }
 
 /* ---------------------------------------------------------------- info */
@@ -1343,6 +1356,64 @@ static void build_sensors(void)
 
     s_lbl_temp_now = make_label(s_scr_sensors, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 200, "");
     make_label(s_scr_sensors, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 218, rv_str.temp_hint);
+}
+
+/* ---------------------------------------------------------------- schermo */
+
+static void flip_refresh(void)
+{
+    lv_label_set_text(s_lbl_flip_state, rv_settings_ptr()->screen_flip ? rv_str.flip_on : rv_str.flip_off);
+}
+
+static void on_flip_changed(lv_event_t *e)
+{
+    lv_obj_t *sw = lv_event_get_target_obj(e);
+    const bool flip = lv_obj_has_state(sw, LV_STATE_CHECKED);
+    (void)rv_settings_set_screen_flip(flip);
+    rv_settings_t st;
+    rv_settings_get(&st);
+    (void)rv_settings_save(&st);
+    (void)rv_board_apply_screen_flip();
+    lv_obj_invalidate(lv_screen_active());
+    flip_refresh();
+}
+
+static void on_display_back(lv_event_t *e)
+{
+    (void)e;
+    load_screen(s_scr_settings);
+}
+
+static void build_display(void)
+{
+    s_scr_display = lv_obj_create(NULL);
+    style_screen(s_scr_display);
+
+    make_label(s_scr_display, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 14, 2, rv_str.display);
+    lv_obj_t *back = make_back_button(s_scr_display, on_display_back, 40, 30);
+    lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -12, 0);
+
+    /* riga con switch grande e stato testuale, impossibile da non vedere */
+    lv_obj_t *card = lv_obj_create(s_scr_display);
+    lv_obj_set_size(card, 292, 68);
+    lv_obj_align(card, LV_ALIGN_TOP_MID, 0, 60);
+    lv_obj_set_style_bg_color(card, lv_color_hex(COL_PANEL), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(card, 12, 0);
+    lv_obj_set_style_border_width(card, 0, 0);
+    lv_obj_set_style_pad_all(card, 10, 0);
+    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+
+    make_label(card, &rv_font_16, COL_TEXT, LV_ALIGN_TOP_LEFT, 4, 2, rv_str.flip_title);
+    s_lbl_flip_state = make_label(card, &rv_font_14, COL_DIM, LV_ALIGN_BOTTOM_LEFT, 4, -2, "");
+    s_sw_flip = lv_switch_create(card);
+    lv_obj_set_size(s_sw_flip, 60, 32);
+    lv_obj_align(s_sw_flip, LV_ALIGN_RIGHT_MID, -4, 0);
+    if (rv_settings_ptr()->screen_flip) lv_obj_add_state(s_sw_flip, LV_STATE_CHECKED);
+    lv_obj_add_event_cb(s_sw_flip, on_flip_changed, LV_EVENT_VALUE_CHANGED, NULL);
+
+    make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 142, rv_str.flip_hint);
+    flip_refresh();
 }
 
 /* ---------------------------------------------------------------- test audio */
@@ -1651,6 +1722,7 @@ esp_err_t rv_ui_init(void)
     build_settings();
     build_wifi();
     build_sensors();
+    build_display();
     build_audio_test();
     build_info();
     build_ring();

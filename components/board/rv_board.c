@@ -93,13 +93,32 @@ esp_err_t rv_board_apply_touch_flags(void)
     esp_lcd_touch_handle_t tp = bsp_touch_get_handle();
     if (!tp) return ESP_ERR_INVALID_STATE;
 
-    /* La mappatura e' FISSA nel build (Kconfig): non e' regolabile a runtime,
-     * cosi' una configurazione sbagliata non puo' rendere il touch inutilizzabile. */
+    /* Base FISSA nel build (Kconfig); la rotazione di 180 gradi, se attiva,
+     * specchia entrambi gli assi per restare allineata al display. Nessuna delle
+     * due cose e' modificabile "per sbaglio": il flip e' un solo switch dedicato. */
+    const bool flip = rv_settings_ptr()->screen_flip;
+    const bool mx = (RV_TOUCH_MX != 0) != flip;
+    const bool my = (RV_TOUCH_MY != 0) != flip;
+
     esp_err_t err = esp_lcd_touch_set_swap_xy(tp, RV_TOUCH_SWAP);
-    if (err == ESP_OK) err = esp_lcd_touch_set_mirror_x(tp, RV_TOUCH_MX);
-    if (err == ESP_OK) err = esp_lcd_touch_set_mirror_y(tp, RV_TOUCH_MY);
-    ESP_LOGI(TAG, "touch: swap=%d mirror_x=%d mirror_y=%d (fissi nel build)", RV_TOUCH_SWAP, RV_TOUCH_MX,
-             RV_TOUCH_MY);
+    if (err == ESP_OK) err = esp_lcd_touch_set_mirror_x(tp, mx);
+    if (err == ESP_OK) err = esp_lcd_touch_set_mirror_y(tp, my);
+    ESP_LOGI(TAG, "touch: swap=%d mirror_x=%d mirror_y=%d (base build, flip=%d)", RV_TOUCH_SWAP, mx, my, flip);
+    return err;
+}
+
+esp_err_t rv_board_apply_screen_flip(void)
+{
+    esp_lcd_panel_handle_t panel = NULL;
+    esp_lcd_panel_io_handle_t io = NULL;
+    if (bsp_display_new(NULL, &panel, &io) != ESP_OK || !panel) return ESP_ERR_INVALID_STATE;
+
+    /* base per ROTATE_90 nel BSP: mirror_x = false, mirror_y = true */
+    const bool cw = (CONFIG_RV_DISPLAY_ROTATION == 90);
+    const bool flip = rv_settings_ptr()->screen_flip;
+    esp_err_t err = esp_lcd_panel_mirror(panel, (!cw) != flip, cw != flip);
+    if (err == ESP_OK) err = rv_board_apply_touch_flags();
+    if (err == ESP_OK) ESP_LOGI(TAG, "orientamento schermo: %s", flip ? "ruotato 180" : "normale");
     return err;
 }
 

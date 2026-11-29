@@ -39,8 +39,8 @@ void app_main(void)
     /* 2. Configurazione persistente. */
     ESP_ERROR_CHECK(rv_settings_init());
 
-    /* 2b. Mappatura touch (fissa nel build). */
-    (void)rv_board_apply_touch_flags();
+    /* 2b. Orientamento (rotazione 180 se attiva) e mappatura touch. */
+    (void)rv_board_apply_screen_flip();
 
     /* 3. Ora: fuso, RTC, riallineamento periodico. */
     ESP_ERROR_CHECK(rv_clock_init());

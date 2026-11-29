@@ -86,6 +86,11 @@ typedef struct {
     const char *retry_after;
     const char *alarm_cfg_hint;
     const char *screen_flip;
+    const char *display;
+    const char *flip_title;
+    const char *flip_on;
+    const char *flip_off;
+    const char *flip_hint;
     const char *weekday_short[7]; /* lun ... dom */
     const char *weekday_long[7];
     const char *month_short[12];

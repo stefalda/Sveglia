@@ -28,7 +28,10 @@ const bsp_init_status_t *rv_board_status(void);
 /** Impulso di reset sul controller touch (EXIO0). */
 esp_err_t rv_board_touch_reset(void);
 
-/** Applica al touch la mappatura fissa definita nel build (Kconfig). */
+/** Applica la rotazione di 180 gradi (pannello + touch) secondo le impostazioni. */
+esp_err_t rv_board_apply_screen_flip(void);
+
+/** Applica al touch la mappatura fissa definita nel build (Kconfig) + eventuale flip. */
 esp_err_t rv_board_apply_touch_flags(void);
 
 /** Pre-imposta la luminosità prima di `bsp_display_show()` (evita il lampo a 100%). */

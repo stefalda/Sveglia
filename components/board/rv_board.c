@@ -6,11 +6,12 @@
 #include "bsp/esp-bsp.h"
 #include "driver/i2c_master.h"
 #include "esp_check.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "nvs_flash.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs_flash.h"
 #include "rv_clock.h"
 #include "rv_presence.h"
 #include "rv_sensors.h"
@@ -47,17 +48,66 @@ static volatile int s_disp_mode = RV_DISPLAY_ALWAYS;
 static volatile uint64_t s_deadline_us; /* valido in RV_DISPLAY_TIMED */
 static int s_last_night = -1;           /* -1 = non ancora valutato */
 
+/* ---------------------------------------------------------------- diagnostica */
+
 static void report(const char *name, esp_err_t err)
 {
     if (err == ESP_OK) ESP_LOGI(TAG, "%s ready", name);
     else ESP_LOGW(TAG, "%s unavailable: %s", name, esp_err_to_name(err));
 }
 
+/** Scan del bus I2C: serve al bring-up per verificare sensori/moduli esterni. */
+static void i2c_scan(void)
+{
+    i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
+    if (!bus) return;
+    char found[96] = {0};
+    size_t used = 0;
+    for (uint8_t addr = 0x08; addr < 0x78; addr++) {
+        if (i2c_master_probe(bus, addr, 50) != ESP_OK) continue;
+        int n = snprintf(found + used, sizeof(found) - used, "%s0x%02x", used ? " " : "", addr);
+        if (n < 0 || (size_t)n >= sizeof(found) - used) break;
+        used += (size_t)n;
+    }
+    ESP_LOGI(TAG, "I2C scan: %s", used ? found : "nessun dispositivo");
+}
+
+/* ---------------------------------------------------------------- touch */
+
+/** Impulso di reset sul CST3530 (EXIO0): recupera il controller se si blocca. */
+esp_err_t rv_board_touch_reset(void)
+{
+    esp_io_expander_handle_t ex = bsp_get_io_expander_handle();
+    if (!ex) return ESP_ERR_INVALID_STATE;
+    (void)esp_io_expander_set_dir(ex, IO_LCD_TOUCH_RST, IO_EXPANDER_OUTPUT);
+    (void)esp_io_expander_set_level(ex, IO_LCD_TOUCH_RST, 0);
+    vTaskDelay(pdMS_TO_TICKS(12));
+    esp_err_t err = esp_io_expander_set_level(ex, IO_LCD_TOUCH_RST, 1);
+    vTaskDelay(pdMS_TO_TICKS(12));
+    ESP_LOGW(TAG, "reset del touch (EXIO0)");
+    return err;
+}
+
+esp_err_t rv_board_apply_touch_flags(void)
+{
+    esp_lcd_touch_handle_t tp = bsp_touch_get_handle();
+    if (!tp) return ESP_ERR_INVALID_STATE;
+
+    /* La mappatura e' FISSA nel build (Kconfig): non e' regolabile a runtime,
+     * cosi' una configurazione sbagliata non puo' rendere il touch inutilizzabile. */
+    esp_err_t err = esp_lcd_touch_set_swap_xy(tp, RV_TOUCH_SWAP);
+    if (err == ESP_OK) err = esp_lcd_touch_set_mirror_x(tp, RV_TOUCH_MX);
+    if (err == ESP_OK) err = esp_lcd_touch_set_mirror_y(tp, RV_TOUCH_MY);
+    ESP_LOGI(TAG, "touch: swap=%d mirror_x=%d mirror_y=%d (fissi nel build)", RV_TOUCH_SWAP, RV_TOUCH_MX,
+             RV_TOUCH_MY);
+    return err;
+}
+
 #if CONFIG_RV_TOUCH_DEBUG
 /**
- * Sonda diagnostica: legge il touch direttamente dal driver (senza passare da
- * LVGL) e logga le coordinate che il controller riporta davvero. Serve a capire
- * l'orientamento nativo quando i tap non arrivano alla UI.
+ * Sonda diagnostica: legge il touch direttamente dal driver e logga le coordinate
+ * native. Serve a determinare l'orientamento del pannello quando i tap non
+ * arrivano alla UI. Attenzione: consuma le letture I2C, da usare solo in diagnosi.
  */
 static void touch_debug_task(void *arg)
 {
@@ -87,24 +137,9 @@ static void touch_debug_task(void *arg)
 }
 #endif
 
-/** Impulso di reset sul CST3530 (EXIO0). Recupera il controller se si blocca. */
-esp_err_t rv_board_touch_reset(void)
-{
-    esp_io_expander_handle_t ex = bsp_get_io_expander_handle();
-    if (!ex) return ESP_ERR_INVALID_STATE;
-    (void)esp_io_expander_set_dir(ex, IO_LCD_TOUCH_RST, IO_EXPANDER_OUTPUT);
-    (void)esp_io_expander_set_level(ex, IO_LCD_TOUCH_RST, 0);
-    vTaskDelay(pdMS_TO_TICKS(12));
-    esp_err_t err = esp_io_expander_set_level(ex, IO_LCD_TOUCH_RST, 1);
-    vTaskDelay(pdMS_TO_TICKS(12));
-    ESP_LOGW(TAG, "reset del touch (EXIO0)");
-    return err;
-}
-
 /**
- * Watchdog del touch: se il driver non riesce a leggere il controller per N volte
- * di fila, prova a recuperarlo con un impulso di reset. Il CST3530 si era bloccato
- * una volta (nessun punto riportato, un riavvio lo recuperava).
+ * Watchdog del touch: se il driver fallisce 5 letture di fila prova a recuperare
+ * il controller con un impulso di reset (era successo che si bloccasse).
  */
 static void touch_watchdog_task(void *arg)
 {
@@ -131,54 +166,7 @@ static void touch_watchdog_task(void *arg)
     }
 }
 
-esp_err_t rv_board_apply_touch_flags(void)
-{
-    esp_lcd_touch_handle_t tp = bsp_touch_get_handle();
-    if (!tp) return ESP_ERR_INVALID_STATE;
-    const uint8_t f = rv_settings_ptr()->touch_flags;
-    const bool flip = rv_settings_ptr()->screen_flip;
-
-    /* Con lo schermo ruotato di 180 gradi anche il touch va specchiato sui due assi */
-    esp_err_t err = esp_lcd_touch_set_swap_xy(tp, (f & 0x01) != 0);
-    if (err == ESP_OK) err = esp_lcd_touch_set_mirror_x(tp, ((f & 0x02) != 0) != flip);
-    if (err == ESP_OK) err = esp_lcd_touch_set_mirror_y(tp, ((f & 0x04) != 0) != flip);
-    ESP_LOGI(TAG, "touch flags: swap=%d mirror_x=%d mirror_y=%d (flip=%d)", (f & 1) != 0,
-             ((f & 2) != 0) != flip, ((f & 4) != 0) != flip, flip);
-    return err;
-}
-
-esp_err_t rv_board_apply_screen_flip(void)
-{
-    esp_lcd_panel_handle_t panel = NULL;
-    esp_lcd_panel_io_handle_t io = NULL;
-    if (bsp_display_new(NULL, &panel, &io) != ESP_OK || !panel) return ESP_ERR_INVALID_STATE;
-
-    /* base per ROTATE_90: mirror_x = false, mirror_y = true; il flip inverte entrambi */
-    const bool cw = (CONFIG_RV_DISPLAY_ROTATION == 90);
-    const bool flip = rv_settings_ptr()->screen_flip;
-    const bool mx = (!cw) != flip;
-    const bool my = (cw) != flip;
-    esp_err_t err = esp_lcd_panel_mirror(panel, mx, my);
-    if (err == ESP_OK) err = rv_board_apply_touch_flags();
-    if (err == ESP_OK) ESP_LOGI(TAG, "orientamento schermo: %s", flip ? "ruotato 180" : "normale");
-    return err;
-}
-
-/** Scan del bus I2C: serve al bring-up per verificare sensori/moduli esterni. */
-static void i2c_scan(void)
-{
-    i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
-    if (!bus) return;
-    char found[96] = {0};
-    size_t used = 0;
-    for (uint8_t addr = 0x08; addr < 0x78; addr++) {
-        if (i2c_master_probe(bus, addr, 50) != ESP_OK) continue;
-        int n = snprintf(found + used, sizeof(found) - used, "%s0x%02x", used ? " " : "", addr);
-        if (n < 0 || (size_t)n >= sizeof(found) - used) break;
-        used += (size_t)n;
-    }
-    ESP_LOGI(TAG, "I2C scan: %s", used ? found : "nessun dispositivo");
-}
+/* ---------------------------------------------------------------- init */
 
 static esp_lv_adapter_rotation_t display_rotation(void)
 {
@@ -193,8 +181,8 @@ static esp_lv_adapter_rotation_t display_rotation(void)
 
 /**
  * Inizializzazione hardware esplicita, nello stesso ordine del bsp_init() di
- * Waveshare ma con la rotazione (landscape) configurabile. Non usiamo bsp_init()
- * perché impone ROTATE_0 e non permette di scegliere l'orientamento.
+ * Waveshare ma con la rotazione configurabile. Non usiamo bsp_init() perché
+ * impone ROTATE_0 e non permette di scegliere l'orientamento.
  */
 esp_err_t rv_board_init(void)
 {
@@ -253,12 +241,17 @@ esp_err_t rv_board_init(void)
     s_status.wifi = bsp_wifi_init();
     report("Wi-Fi driver", s_status.wifi);
 
-    ESP_LOGI(TAG, "rotazione display %d, touch swap=%d mirror_x=%d mirror_y=%d", CONFIG_RV_DISPLAY_ROTATION,
-             RV_TOUCH_SWAP, RV_TOUCH_MX, RV_TOUCH_MY);
+    ESP_LOGI(TAG, "rotazione display %d", CONFIG_RV_DISPLAY_ROTATION);
     i2c_scan();
+
     if (xTaskCreate(touch_watchdog_task, "touch_wd", 2560, NULL, 2, NULL) != pdPASS) {
         ESP_LOGW(TAG, "watchdog touch non creato");
     }
+#if CONFIG_RV_TOUCH_DEBUG
+    if (xTaskCreate(touch_debug_task, "touch_dbg", 3072, NULL, 4, NULL) != pdPASS) {
+        ESP_LOGW(TAG, "sonda touch non creata");
+    }
+#endif
     return ESP_OK;
 }
 
@@ -266,6 +259,8 @@ const bsp_init_status_t *rv_board_status(void)
 {
     return &s_status;
 }
+
+/* ---------------------------------------------------------------- luminosità */
 
 esp_err_t rv_board_brightness_set(int percent)
 {
@@ -279,50 +274,6 @@ int rv_board_brightness_get(void)
 {
     return s_applied;
 }
-
-/* ---------------------------------------------------------------- schermo */
-
-rv_display_mode_t rv_display_mode(void)
-{
-    return (rv_display_mode_t)s_disp_mode;
-}
-
-bool rv_display_is_on(void)
-{
-    return s_disp_mode != RV_DISPLAY_OFF;
-}
-
-void rv_display_tap(void)
-{
-    int mode = s_disp_mode;
-    if (mode == RV_DISPLAY_ALWAYS) return; /* già sempre acceso */
-    s_deadline_us = (uint64_t)esp_timer_get_time() + (uint64_t)RV_DISPLAY_TAP_SECONDS * 1000000ULL;
-    s_disp_mode = RV_DISPLAY_TIMED;
-    if (mode == RV_DISPLAY_OFF) ESP_LOGI(TAG, "schermo acceso per %d s", RV_DISPLAY_TAP_SECONDS);
-}
-
-void rv_display_double_tap(void)
-{
-    int mode = s_disp_mode;
-    if (mode == RV_DISPLAY_ALWAYS) {
-        s_disp_mode = RV_DISPLAY_OFF;
-        s_deadline_us = 0;
-        ESP_LOGI(TAG, "schermo spento (doppio tocco)");
-    } else {
-        s_disp_mode = RV_DISPLAY_ALWAYS;
-        s_deadline_us = 0;
-        ESP_LOGI(TAG, "schermo sempre acceso (doppio tocco)");
-    }
-}
-
-void rv_display_wake(uint32_t seconds)
-{
-    if (s_disp_mode == RV_DISPLAY_ALWAYS) return;
-    s_deadline_us = (uint64_t)esp_timer_get_time() + (uint64_t)seconds * 1000000ULL;
-    s_disp_mode = RV_DISPLAY_TIMED;
-}
-
-/* ---------------------------------------------------------------- luminosità */
 
 bool rv_board_night_mode_active(void)
 {
@@ -461,6 +412,50 @@ esp_err_t rv_board_brightness_start(void)
     ESP_LOGI(TAG, "luminosità iniziale %d%%%s", start, rv_board_night_mode_active() ? " (notte)" : "");
     return ESP_OK;
 }
+
+/* ---------------------------------------------------------------- schermo */
+
+rv_display_mode_t rv_display_mode(void)
+{
+    return (rv_display_mode_t)s_disp_mode;
+}
+
+bool rv_display_is_on(void)
+{
+    return s_disp_mode != RV_DISPLAY_OFF;
+}
+
+void rv_display_tap(void)
+{
+    int mode = s_disp_mode;
+    if (mode == RV_DISPLAY_ALWAYS) return; /* già sempre acceso */
+    s_deadline_us = (uint64_t)esp_timer_get_time() + (uint64_t)RV_DISPLAY_TAP_SECONDS * 1000000ULL;
+    s_disp_mode = RV_DISPLAY_TIMED;
+    if (mode == RV_DISPLAY_OFF) ESP_LOGI(TAG, "schermo acceso per %d s", RV_DISPLAY_TAP_SECONDS);
+}
+
+void rv_display_double_tap(void)
+{
+    int mode = s_disp_mode;
+    if (mode == RV_DISPLAY_ALWAYS) {
+        s_disp_mode = RV_DISPLAY_OFF;
+        s_deadline_us = 0;
+        ESP_LOGI(TAG, "schermo spento (doppio tocco)");
+    } else {
+        s_disp_mode = RV_DISPLAY_ALWAYS;
+        s_deadline_us = 0;
+        ESP_LOGI(TAG, "schermo sempre acceso (doppio tocco)");
+    }
+}
+
+void rv_display_wake(uint32_t seconds)
+{
+    if (s_disp_mode == RV_DISPLAY_ALWAYS) return;
+    s_deadline_us = (uint64_t)esp_timer_get_time() + (uint64_t)seconds * 1000000ULL;
+    s_disp_mode = RV_DISPLAY_TIMED;
+}
+
+/* ---------------------------------------------------------------- altro */
 
 float rv_board_battery_voltage(void)
 {

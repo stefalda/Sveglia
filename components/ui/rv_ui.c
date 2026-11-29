@@ -56,7 +56,7 @@ static const char *TAG = "rv_ui";
 
 static lv_obj_t *s_scr_alarm_cfg;
 static lv_obj_t *s_scr_home, *s_scr_alarms, *s_scr_edit, *s_scr_night, *s_scr_settings, *s_scr_wifi, *s_scr_sensors,
-    *s_scr_touch, *s_scr_audio, *s_scr_ring;
+    *s_scr_audio, *s_scr_ring;
 
 /* home */
 static lv_obj_t *s_lbl_time, *s_lbl_date, *s_lbl_env, *s_lbl_next, *s_lbl_bell_row;
@@ -77,8 +77,6 @@ static lv_obj_t *s_lbl_val_day, *s_lbl_val_night, *s_lbl_val_vol;
 static lv_obj_t *s_scr_info, *s_lbl_info;
 /* wifi */
 static lv_obj_t *s_ta_ssid, *s_ta_pass, *s_kb, *s_lbl_wifi_status;
-/* touch */
-static lv_obj_t *s_touch_btn[3], *s_marker, *s_lbl_touch_coord, *s_lbl_knock_thr, *s_sw_flip;
 static bool s_knock_thr_dirty;
 /* test audio */
 static lv_obj_t *s_lbl_at_state, *s_lbl_at_numbers, *s_lbl_at_result;
@@ -1010,13 +1008,6 @@ static void on_settings_info(lv_event_t *e)
     load_screen(s_scr_info);
 }
 
-static void on_settings_touch(lv_event_t *e)
-{
-    (void)e;
-    touch_restyle();
-    load_screen(s_scr_touch);
-}
-
 static void on_settings_sensors(lv_event_t *e)
 {
     (void)e;
@@ -1071,10 +1062,8 @@ static void build_settings(void)
     lv_obj_align(b_audio, LV_ALIGN_TOP_RIGHT, -12, 104);
     lv_obj_t *b_sens = make_button(s_scr_settings, rv_str.sensors, 108, 28, COL_PANEL_HI, on_settings_sensors, NULL);
     lv_obj_align(b_sens, LV_ALIGN_TOP_RIGHT, -12, 138);
-    lv_obj_t *b_touch = make_button(s_scr_settings, rv_str.touch, 108, 28, COL_PANEL_HI, on_settings_touch, NULL);
-    lv_obj_align(b_touch, LV_ALIGN_TOP_RIGHT, -12, 172);
-    lv_obj_t *b_info = make_button(s_scr_settings, rv_str.info, 108, 28, COL_PANEL_HI, on_settings_info, NULL);
-    lv_obj_align(b_info, LV_ALIGN_TOP_RIGHT, -12, 206);
+    lv_obj_t *b_info = make_button(s_scr_settings, rv_str.info, 108, 30, COL_PANEL_HI, on_settings_info, NULL);
+    lv_obj_align(b_info, LV_ALIGN_TOP_RIGHT, -12, 174);
 }
 
 /* ---------------------------------------------------------------- info */
@@ -1408,152 +1397,6 @@ static void update_audio_screen(void)
     }
 }
 
-/* ---------------------------------------------------------------- touch */
-
-static void touch_restyle(void)
-{
-    uint8_t f = rv_settings_ptr()->touch_flags;
-    for (int i = 0; i < 3; i++) {
-        lv_obj_set_style_bg_color(s_touch_btn[i], lv_color_hex((f >> i) & 1 ? COL_ACCENT : COL_PANEL_HI), 0);
-    }
-}
-
-static void on_touch_flag(lv_event_t *e)
-{
-    int bit = (int)(intptr_t)lv_event_get_user_data(e);
-    rv_settings_t st;
-    rv_settings_get(&st);
-    st.touch_flags ^= (uint8_t)(1u << bit);
-    (void)rv_settings_save(&st);
-    (void)rv_board_apply_touch_flags();
-    touch_restyle();
-}
-
-static void knock_thr_refresh(void)
-{
-    char buf[32];
-    uint16_t cg = rv_settings_ptr()->knock_thr_cg;
-    if (cg == 0) snprintf(buf, sizeof(buf), "%s", rv_str.off);
-    else snprintf(buf, sizeof(buf), "%.2f g", (double)cg / 100.0);
-    lv_label_set_text(s_lbl_knock_thr, buf);
-}
-
-static void on_knock_thr(lv_event_t *e)
-{
-    const int delta = (int)(intptr_t)lv_event_get_user_data(e);
-    rv_settings_t st;
-    rv_settings_get(&st);
-    int v = (int)st.knock_thr_cg + delta;
-    if (v < 0) v = 0;
-    if (v > 200) v = 200;
-    st.knock_thr_cg = (uint16_t)v;
-    (void)rv_settings_save(&st);
-    s_knock_thr_dirty = false;
-    knock_thr_refresh();
-}
-
-static void on_screen_flip(lv_event_t *e)
-{
-    lv_obj_t *sw = lv_event_get_target_obj(e);
-    const bool flip = lv_obj_has_state(sw, LV_STATE_CHECKED);
-    (void)rv_settings_set_screen_flip(flip);
-    rv_settings_t st;
-    rv_settings_get(&st);
-    (void)rv_settings_save(&st);
-    (void)rv_board_apply_screen_flip();
-    lv_obj_invalidate(lv_screen_active());
-}
-
-static void on_touch_back(lv_event_t *e)
-{
-    (void)e;
-    if (s_knock_thr_dirty) {
-        s_knock_thr_dirty = false;
-    }
-    load_screen(s_scr_settings);
-}
-
-static void build_touch(void)
-{
-    s_scr_touch = lv_obj_create(NULL);
-    style_screen(s_scr_touch);
-
-    make_label(s_scr_touch, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 14, 4, rv_str.touch);
-    lv_obj_t *back = make_back_button(s_scr_touch, on_touch_back, 40, 32);
-    lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -12, 2);
-
-    static const char *names[3];
-    names[0] = rv_str.touch_swap;
-    names[1] = rv_str.touch_mx;
-    names[2] = rv_str.touch_my;
-    for (int i = 0; i < 3; i++) {
-        s_touch_btn[i] = make_button(s_scr_touch, names[i], 136, 32, COL_PANEL_HI, on_touch_flag, (void *)(intptr_t)i);
-        lv_obj_align(s_touch_btn[i], LV_ALIGN_TOP_LEFT, 14, 46 + i * 40);
-    }
-
-    /* rotazione dello schermo di 180 gradi */
-    make_label(s_scr_touch, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 14, 208, rv_str.screen_flip);
-    s_sw_flip = lv_switch_create(s_scr_touch);
-    lv_obj_set_size(s_sw_flip, 44, 24);
-    lv_obj_align(s_sw_flip, LV_ALIGN_TOP_LEFT, 120, 204);
-    if (rv_settings_ptr()->screen_flip) lv_obj_add_state(s_sw_flip, LV_STATE_CHECKED);
-    lv_obj_add_event_cb(s_sw_flip, on_screen_flip, LV_EVENT_VALUE_CHANGED, NULL);
-
-    /* soglia dei gesti da colpo (dipende dall'accoppiamento meccanico) */
-    make_label(s_scr_touch, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 14, 166, rv_str.knock_thr);
-    lv_obj_t *krow = lv_obj_create(s_scr_touch);
-    lv_obj_set_size(krow, 140, 34);
-    lv_obj_align(krow, LV_ALIGN_TOP_LEFT, 14, 182);
-    lv_obj_set_style_bg_opa(krow, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(krow, 0, 0);
-    lv_obj_set_style_pad_all(krow, 0, 0);
-    lv_obj_set_style_pad_column(krow, 10, 0);
-    lv_obj_remove_flag(krow, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_flex_flow(krow, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(krow, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_t *kminus = make_icon_button(krow, LV_SYMBOL_MINUS, &rv_icons_20, 32, COL_PANEL_HI, NULL);
-    lv_obj_add_event_cb(kminus, on_knock_thr, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
-    lv_obj_add_event_cb(kminus, on_knock_thr, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(intptr_t)-1);
-    s_lbl_knock_thr = make_label_auto(krow, &rv_font_20, COL_TEXT, "0.12 g");
-    lv_obj_t *kplus = make_icon_button(krow, LV_SYMBOL_PLUS, &rv_icons_20, 32, COL_PANEL_HI, NULL);
-    lv_obj_add_event_cb(kplus, on_knock_thr, LV_EVENT_CLICKED, (void *)(intptr_t)1);
-    lv_obj_add_event_cb(kplus, on_knock_thr, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(intptr_t)1);
-
-    s_lbl_touch_coord = make_label(s_scr_touch, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 14, 218, "");
-
-    /* area di prova con 4 riferimenti agli angoli */
-    lv_obj_t *area = lv_obj_create(s_scr_touch);
-    lv_obj_set_size(area, 150, 184);
-    lv_obj_align(area, LV_ALIGN_TOP_RIGHT, -14, 44);
-    lv_obj_set_style_bg_color(area, lv_color_hex(COL_PANEL), 0);
-    lv_obj_set_style_border_width(area, 1, 0);
-    lv_obj_set_style_border_color(area, lv_color_hex(COL_PANEL_HI), 0);
-    lv_obj_set_style_radius(area, 8, 0);
-    lv_obj_remove_flag(area, LV_OBJ_FLAG_SCROLLABLE);
-    const int corners[4][2] = {{8, 8}, {150 - 8 - 10, 8}, {8, 184 - 8 - 10}, {150 - 8 - 10, 184 - 8 - 10}};
-    for (int i = 0; i < 4; i++) {
-        lv_obj_t *c = lv_obj_create(area);
-        lv_obj_set_size(c, 10, 10);
-        lv_obj_set_pos(c, corners[i][0], corners[i][1]);
-        lv_obj_set_style_bg_color(c, lv_color_hex(COL_ACCENT), 0);
-        lv_obj_set_style_border_width(c, 0, 0);
-        lv_obj_set_style_radius(c, 2, 0);
-        lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_remove_flag(c, LV_OBJ_FLAG_CLICKABLE);
-    }
-
-    s_marker = lv_obj_create(s_scr_touch);
-    lv_obj_set_size(s_marker, 16, 16);
-    lv_obj_set_style_bg_color(s_marker, lv_color_hex(COL_OK), 0);
-    lv_obj_set_style_border_width(s_marker, 0, 0);
-    lv_obj_set_style_radius(s_marker, LV_RADIUS_CIRCLE, 0);
-    lv_obj_remove_flag(s_marker, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_remove_flag(s_marker, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(s_marker, LV_OBJ_FLAG_HIDDEN);
-
-    touch_restyle();
-}
-
 /* ---------------------------------------------------------------- sveglia attiva */
 
 static void on_ring_snooze(lv_event_t *e)
@@ -1756,19 +1599,6 @@ static void tick_cb(lv_timer_t *t)
         home_buttons_show(false);
     }
 
-    if (active == s_scr_touch) {
-        lv_point_t p;
-        lv_indev_t *indev = lv_indev_get_next(NULL);
-        if (indev && lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED) {
-            lv_indev_get_point(indev, &p);
-            lv_obj_remove_flag(s_marker, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_pos(s_marker, p.x - 8, p.y - 8);
-            char buf[32];
-            snprintf(buf, sizeof(buf), "%d, %d", (int)p.x, (int)p.y);
-            lv_label_set_text(s_lbl_touch_coord, buf);
-        }
-    }
-
     /* il tasto BOOT (GPIO28) suona un beep di test: utile se il touch è da calibrare */
     {
         static uint32_t last_btn;
@@ -1821,7 +1651,6 @@ esp_err_t rv_ui_init(void)
     build_settings();
     build_wifi();
     build_sensors();
-    build_touch();
     build_audio_test();
     build_info();
     build_ring();

@@ -33,9 +33,10 @@ Il display è **spostato verso il lato lontano dall'USB**: è così sul PCB real
   il connettore. Quindi la posizione è libera: l'ho alloggiato in una **camera
   Ø28 × 6 mm** incassata nel coperchio, con griglia forata. Da confermare solo il
   **diametro reale** dello speaker (`P["spk_d"]`).
-- **Microfono**: a **metà scheda** sul lato lungo (X = 36,5 mm) e allineato al
-  connettore speaker. I fori mic sono un cluster di 6 fori (Ø1 + 5 × Ø0,8) attorno
-  a `P["mic_x"], P["mic_y"]`. Da confermare solo la **Y** (distanza dal bordo).
+- **Microfono**: a **metà scheda** sul lato lungo (X = 36,5 mm) e a **1 mm dal
+  bordo** (misura dichiarata). I fori sono una fila di 5 × Ø0,9 + 1 × Ø1,0 parallela
+  al bordo. Per non tapparli, l'appoggio posteriore è fatto di **due piedini ai
+  lati** invece di un tallone unico.
 
 Con quei due valori corretti si rigenera tutto con:
 

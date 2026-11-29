@@ -51,7 +51,8 @@ P = {
     "spk_depth": 6.0,                              # camera dietro lo speaker
     # Microfono: a meta' scheda sul lato lungo, allineato al connettore speaker.
     # X = 36.5 (meta' di 73.06); la Y va confermata con una righetta.
-    "mic_x": 36.53, "mic_y": 25.7, "mic_holes": 5, "mic_spread": 3.2,
+    # microfono a 1 mm dal bordo (lato lungo, a meta' scheda)
+    "mic_x": 36.53, "mic_y": 1.0, "mic_holes": 5, "mic_spread": 3.2,
     "foot_len": 9.0, "foot_h": 5.0,                # tallone posteriore (appoggio)
 }
 
@@ -160,9 +161,8 @@ def build():
     mx, my = bx + P["mic_x"], by + P["mic_y"]
     cover -= cyl(1.0, z0 - 1, D + 1, mx, my, 12)
     for k in range(P["mic_holes"]):
-        a = 2 * math.pi * k / P["mic_holes"]
-        cover -= cyl(0.8, z0 - 1, D + 1, mx + P["mic_spread"] * math.cos(a),
-                     my + P["mic_spread"] * math.sin(a), 10)
+        dx = (k - (P["mic_holes"] - 1) / 2.0) * 1.6
+        cover -= cyl(0.9, z0 - 1, D + 1, mx + dx, my, 10)
 
     # camera per lo speaker flottante: incasso sul lato interno del coperchio
     cover -= cyl(P["spk_d"] + 1.0, z0 - P["spk_depth"], z0, spk_cx, spk_cy, 40)
@@ -171,9 +171,10 @@ def build():
     for k in range(3):
         cover -= box(W * 0.62 + k * 4.0, H * 0.18, z0 - 1, W * 0.62 + k * 4.0 + 2.0, H * 0.82, D + 1)
 
-    # tallone posteriore: allarga l'appoggio verso il retro (nessun supporto in stampa)
-    heel = box(4, 0, z0 - 1, W - 4, P["foot_h"] + 2.0, D + P["foot_len"])
-    cover = cover + heel
+    # appoggio posteriore: due piedini ai lati (al centro deve passare il suono del
+    # microfono, che sta a 1 mm dal bordo)
+    for fx0, fx1 in ((5.0, 15.0), (W - 15.0, W - 5.0)):
+        cover = cover + box(fx0, 0, z0 - 1, fx1, P["foot_h"] + 2.0, D + P["foot_len"])
     return body, cover, W, H
 
 

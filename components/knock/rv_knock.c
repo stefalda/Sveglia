@@ -15,13 +15,17 @@ static const char *TAG = "rv_knock";
 #define DOUBLE_MS 650
 #define ISOLATION_MS 2500
 #define SINGLE_DELAY_MS DOUBLE_MS
-#define THR_REL 0.10f /* deviazione minima, frazione di |g| (≈0.1 g) */
-#define THR_MIN 0.6f  /* minimo assoluto in unità del driver (m/s²) */
+/* Il driver restituisce g (|a| a riposo = 1.00, verificato sul campo).
+ * Un colpo sul comodino dà frazioni di g; tastiera e musica molto meno. */
+#define THR_REL 0.15f /* deviazione minima (frazione di |g|) = 0.15 g */
+#define THR_MIN 0.10f /* minimo assoluto in g */
 #define BASE_TAU 200   /* campioni per la baseline (~2 s) */
 
 static volatile rv_knock_cb_t s_cb;
 static volatile bool s_running;
 static float s_base;
+static float s_peak_dev; /* per la traccia diagnostica */
+static uint32_t s_peak_count;
 static float s_last_dev;
 static uint32_t s_event_ms;
 static uint32_t s_first_ms;
@@ -58,6 +62,14 @@ static void knock_task(void *arg)
         float thr = THR_REL * s_base;
         if (thr < THR_MIN) thr = THR_MIN;
 
+        if (dev > s_peak_dev) s_peak_dev = dev;
+        if (++s_peak_count >= (5000 / POLL_MS)) {
+            ESP_LOGI(TAG, "livello: picco %.3f g, fondo %.3f g, soglia %.3f g", (double)s_peak_dev, (double)s_base,
+                     (double)thr);
+            s_peak_dev = 0.0f;
+            s_peak_count = 0;
+        }
+
         if (dev > thr && (now - s_event_ms) >= REFRACTORY_MS) {
             s_event_ms = now;
             s_last_dev = dev;
@@ -71,7 +83,8 @@ static void knock_task(void *arg)
                 ESP_LOGI(TAG, "colpo ignorato: sequenza ravvicinata (%u ms)", (unsigned)since_last);
             } else {
                 const bool is_second = (s_count > 0) && ((now - s_first_ms) <= DOUBLE_MS);
-                ESP_LOGI(TAG, "colpo: deviazione %.2f (fondo %.2f)%s", (double)dev, (double)s_base,
+                ESP_LOGI(TAG, "colpo: deviazione %.3f g (fondo %.3f g, soglia %.3f g)%s", (double)dev,
+                         (double)s_base, (double)thr,
                          is_second ? " -> doppio" : "");
                 if (is_second) {
                     s_count = 0;
@@ -99,8 +112,20 @@ static void knock_task(void *arg)
 esp_err_t rv_knock_init(void)
 {
     if (s_running) return ESP_OK;
-    const bsp_init_status_t *st = bsp_get_init_status();
-    if (st && st->imu != ESP_OK) return ESP_ERR_NOT_SUPPORTED;
+
+    /* Non usiamo bsp_get_init_status(): quel campo è riempito solo da bsp_init(),
+     * che non chiamiamo (inizializzazione modulare). Si sonda l'IMU davvero. */
+    bsp_imu_data_t probe;
+    esp_err_t err = bsp_imu_get_data(&probe);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "IMU non leggibile: %s", esp_err_to_name(err));
+        return err;
+    }
+    const float mag = sqrtf(probe.accel_x * probe.accel_x + probe.accel_y * probe.accel_y +
+                            probe.accel_z * probe.accel_z);
+    ESP_LOGI(TAG, "IMU: |a| a riposo %.2f (unità del driver), accel %.2f/%.2f/%.2f", (double)mag,
+             (double)probe.accel_x, (double)probe.accel_y, (double)probe.accel_z);
+
     if (xTaskCreate(knock_task, "rv_knock", 4096, NULL, 3, NULL) != pdPASS) return ESP_ERR_NO_MEM;
     s_running = true;
     ESP_LOGI(TAG, "rilevamento colpi da accelerometro attivo (100 Hz)");

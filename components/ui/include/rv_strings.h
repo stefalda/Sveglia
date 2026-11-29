@@ -80,6 +80,10 @@ typedef struct {
     const char *brightness_day_short;
     const char *brightness_night_short;
     const char *auto_off_night;
+    const char *alarm_cfg;
+    const char *ring_duration;
+    const char *retry_after;
+    const char *alarm_cfg_hint;
     const char *weekday_short[7]; /* lun ... dom */
     const char *weekday_long[7];
     const char *month_short[12];

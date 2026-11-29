@@ -21,10 +21,8 @@ static const char *TAG = "rv_alarm";
  * i record di una versione precedente vengono scartati. */
 #define RV_ALARM_SCHEMA 2
 
-/* Se nessuno interagisce: la sveglia suona per RING_TIMEOUT_S (1 minuto), poi
- * riprova UNA volta dopo RETRY_ONCE_S (5 minuti) e infine si ferma. */
-#define RING_TIMEOUT_S 60
-#define RETRY_ONCE_S 300
+/* Tempi di "nessuno interagisce" dalle impostazioni (default 60 s / 300 s):
+ * suona, poi riprova UNA volta e infine si ferma. */
 
 typedef struct {
     rv_alarm_cfg_t cfg;
@@ -189,14 +187,16 @@ static void alarm_task(void *arg)
         }
 
         /* nessuno ha interagito: un solo tentativo automatico, poi si ferma */
-        if (s_ringing && s_ring_start > 0 && (now - s_ring_start) >= RING_TIMEOUT_S) {
+        const uint16_t ring_to = rv_settings_ptr()->ring_timeout_s;
+        const uint16_t retry_delay = rv_settings_ptr()->retry_delay_s;
+        if (s_ringing && s_ring_start > 0 && (now - s_ring_start) >= (time_t)ring_to) {
             if (!s_auto_retried) {
                 s_auto_retried = true;
                 rv_audio_stop();
                 s_ringing = false;
                 s_snoozed = true;
-                s_snooze_until = now + RETRY_ONCE_S;
-                ESP_LOGW(TAG, "nessuna interazione da %d s: riprovo tra %d s", RING_TIMEOUT_S, RETRY_ONCE_S);
+                s_snooze_until = now + retry_delay;
+                ESP_LOGW(TAG, "nessuna interazione da %u s: riprovo tra %u s", ring_to, retry_delay);
             } else {
                 ESP_LOGW(TAG, "nessuna interazione dopo il secondo tentativo: sveglia fermata");
                 uint32_t id = s_ring_id;

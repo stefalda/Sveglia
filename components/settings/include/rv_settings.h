@@ -15,7 +15,7 @@
 #include "esp_err.h"
 #include "rv_night.h"
 
-#define RV_SCHEMA_VERSION 13
+#define RV_SCHEMA_VERSION 14
 #define RV_TZ_LEN 48
 #define RV_SSID_LEN 32
 #define RV_PASS_LEN 64
@@ -29,6 +29,8 @@
 #define RV_DEFAULT_VOLUME 70
 #define RV_DEFAULT_SNOOZE_MIN 5
 #define RV_DEFAULT_PRESENCE_TIMEOUT_S 120
+#define RV_DEFAULT_RING_TIMEOUT_S 60
+#define RV_DEFAULT_RETRY_DELAY_S 300
 
 typedef struct {
     uint32_t schema_version;
@@ -69,6 +71,11 @@ typedef struct {
      * resta sempre acceso. È lo stato di partenza, non un vincolo: il doppio tocco
      * può sempre forzare. */
     bool auto_off_night;
+
+    /* Comportamento se nessuno interagisce: per quanti secondi suona e dopo
+     * quanto riprova (una sola volta) prima di fermarsi. */
+    uint16_t ring_timeout_s; /* 20..300 */
+    uint16_t retry_delay_s;  /* 60..1800 */
 
     /* Mappatura del touch (bit0 swap_xy, bit1 mirror_x, bit2 mirror_y).
      * Regolabile dalla schermata "Touch" senza riflashare. */

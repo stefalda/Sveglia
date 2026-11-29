@@ -168,6 +168,28 @@ typedef struct {
     bool auto_off_night;
 } rv_settings_v8_t;
 
+/* Layout v13 (senza i tempi della sveglia). */
+typedef struct {
+    uint32_t schema_version;
+    char tz[RV_TZ_LEN];
+    char wifi_ssid[RV_SSID_LEN + 1];
+    char wifi_pass[RV_PASS_LEN + 1];
+    uint8_t bright_day;
+    uint8_t bright_night;
+    uint16_t night_start_min[RV_NIGHT_DAYS];
+    uint16_t night_end_min[RV_NIGHT_DAYS];
+    bool auto_brightness;
+    uint8_t volume;
+    uint8_t snooze_minutes;
+    bool presence_enabled;
+    uint16_t presence_timeout_s;
+    int8_t temp_corr_min_dc;
+    int8_t temp_corr_max_dc;
+    uint8_t touch_flags;
+    uint16_t knock_thr_cg;
+    bool auto_off_night;
+} rv_settings_v13_t;
+
 static rv_settings_t s_cfg;
 static SemaphoreHandle_t s_lock;
 static rv_settings_listener_t s_listener;
@@ -210,6 +232,8 @@ static void settings_defaults(rv_settings_t *s)
      * meccanico e i colpi non arrivano; si abbassa quando c'è l'enclosure */
     s->knock_thr_cg = 12;
     s->auto_off_night = true;
+    s->ring_timeout_s = RV_DEFAULT_RING_TIMEOUT_S;
+    s->retry_delay_s = RV_DEFAULT_RETRY_DELAY_S;
     s->touch_flags = (uint8_t)(RV_DEF_SWAP | RV_DEF_MX | RV_DEF_MY);
 }
 
@@ -245,6 +269,8 @@ esp_err_t rv_settings_validate(const rv_settings_t *s)
     if (s->temp_corr_max_dc < -100 || s->temp_corr_max_dc > 100) return ESP_ERR_INVALID_ARG;
     if (s->touch_flags & 0xF8) return ESP_ERR_INVALID_ARG;
     if (s->knock_thr_cg > 200) return ESP_ERR_INVALID_ARG;
+    if (s->ring_timeout_s < 20 || s->ring_timeout_s > 300) return ESP_ERR_INVALID_ARG;
+    if (s->retry_delay_s < 60 || s->retry_delay_s > 1800) return ESP_ERR_INVALID_ARG;
     if (s->wifi_ssid[RV_SSID_LEN] != '\0') return ESP_ERR_INVALID_ARG;
     if (s->wifi_pass[RV_PASS_LEN] != '\0') return ESP_ERR_INVALID_ARG;
     return ESP_OK;
@@ -482,6 +508,32 @@ static void migrate_from_v8(const rv_settings_v8_t *old, rv_settings_t *out)
         return ESP_OK;                                      \
     } while (0)
 
+/* Migrazione v13 -> v14: tempi della sveglia ai default. */
+static void migrate_from_v13(const rv_settings_v13_t *old, rv_settings_t *out)
+{
+    settings_defaults(out);
+    memcpy(out->tz, old->tz, sizeof(out->tz));
+    memcpy(out->wifi_ssid, old->wifi_ssid, sizeof(out->wifi_ssid));
+    memcpy(out->wifi_pass, old->wifi_pass, sizeof(out->wifi_pass));
+    out->bright_day = old->bright_day;
+    out->bright_night = old->bright_night;
+    for (int i = 0; i < RV_NIGHT_DAYS; i++) {
+        out->night_start_min[i] = old->night_start_min[i];
+        out->night_end_min[i] = old->night_end_min[i];
+    }
+    out->auto_brightness = old->auto_brightness;
+    out->volume = old->volume;
+    out->snooze_minutes = old->snooze_minutes;
+    out->presence_enabled = old->presence_enabled;
+    out->presence_timeout_s = old->presence_timeout_s;
+    out->temp_corr_min_dc = old->temp_corr_min_dc;
+    out->temp_corr_max_dc = old->temp_corr_max_dc;
+    out->touch_flags = old->touch_flags;
+    out->knock_thr_cg = old->knock_thr_cg;
+    out->auto_off_night = old->auto_off_night;
+    settings_sanitize(out);
+}
+
 static esp_err_t settings_load_from_nvs(rv_settings_t *out)
 {
     nvs_handle_t h;
@@ -503,6 +555,15 @@ static esp_err_t settings_load_from_nvs(rv_settings_t *out)
             if (version == RV_SCHEMA_VERSION) {
                 memset(out, 0, sizeof(*out));
                 memcpy(out, raw, (len < sizeof(*out)) ? len : sizeof(*out));
+                nvs_close(h);
+                return ESP_OK;
+            }
+            if (version == 13) {
+                rv_settings_v13_t old;
+                memset(&old, 0, sizeof(old));
+                memcpy(&old, raw, (len < sizeof(old)) ? len : sizeof(old));
+                (void)migrate_from_v13(&old, out);
+                (void)rv_settings_save(out);
                 nvs_close(h);
                 return ESP_OK;
             }

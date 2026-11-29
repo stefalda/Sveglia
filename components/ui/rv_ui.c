@@ -53,6 +53,7 @@ static const char *TAG = "rv_ui";
 /* Freccia indietro (Font Awesome arrow-left, 0xF060). */
 #define RV_SYMBOL_BACK "\xEF\x81\xA0"
 
+static lv_obj_t *s_scr_alarm_cfg;
 static lv_obj_t *s_scr_home, *s_scr_alarms, *s_scr_edit, *s_scr_night, *s_scr_settings, *s_scr_wifi, *s_scr_sensors,
     *s_scr_touch, *s_scr_audio, *s_scr_ring;
 
@@ -63,6 +64,7 @@ static lv_obj_t *s_btn_alarms, *s_btn_settings;
 static uint32_t s_btn_shown_ms;
 #define HOME_BUTTONS_TIMEOUT_MS 5000
 /* elenco/modifica sveglie */
+static lv_obj_t *s_lbl_cfg_snooze, *s_lbl_cfg_ring, *s_lbl_cfg_retry;
 static lv_obj_t *s_list, *s_roller_h, *s_roller_m, *s_day_btn[RV_ALARM_DAYS], *s_sw_enabled, *s_lbl_edit_title,
     *s_btn_mode[2], *s_lbl_tone;
 /* fascia notte */
@@ -430,6 +432,15 @@ static void on_switch_changed(lv_event_t *e)
 
 static void on_alarm_row_clicked(lv_event_t *e);
 
+static void alarm_cfg_refresh(void);
+
+static void on_alarms_cfg(lv_event_t *e)
+{
+    (void)e;
+    alarm_cfg_refresh();
+    load_screen(s_scr_alarm_cfg);
+}
+
 static void on_alarms_back(lv_event_t *e)
 {
     (void)e;
@@ -444,6 +455,8 @@ static void build_alarms(void)
     make_label(s_scr_alarms, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 14, 6, rv_str.alarms);
     lv_obj_t *back = make_back_button(s_scr_alarms, on_alarms_back, 40, 32);
     lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -12, 4);
+    lv_obj_t *cfg = make_icon_button(s_scr_alarms, RV_SYMBOL_GEAR, &rv_icons_20, 32, COL_PANEL_HI, on_alarms_cfg);
+    lv_obj_align(cfg, LV_ALIGN_TOP_RIGHT, -58, 4);
 
     s_list = lv_obj_create(s_scr_alarms);
     lv_obj_set_size(s_list, 296, 132);
@@ -510,6 +523,86 @@ static void rebuild_alarm_list(void)
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(row, on_alarm_row_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)items[i].id);
     }
+}
+
+/* ---------------------------------------------------------------- comportamento sveglia */
+
+static void alarm_cfg_refresh(void)
+{
+    const rv_settings_t *st = rv_settings_ptr();
+    char buf[24];
+    snprintf(buf, sizeof(buf), "%u min", (unsigned)st->snooze_minutes);
+    lv_label_set_text(s_lbl_cfg_snooze, buf);
+    snprintf(buf, sizeof(buf), "%u s", (unsigned)st->ring_timeout_s);
+    lv_label_set_text(s_lbl_cfg_ring, buf);
+    snprintf(buf, sizeof(buf), "%u min", (unsigned)st->retry_delay_s / 60);
+    lv_label_set_text(s_lbl_cfg_retry, buf);
+}
+
+/* user_data: 1 = snooze, 2 = durata suoneria, 3 = pausa prima del secondo tentativo */
+static void on_alarm_cfg_step(lv_event_t *e)
+{
+    const int which = (int)(intptr_t)lv_event_get_user_data(e);
+    rv_settings_t st;
+    rv_settings_get(&st);
+    switch (which) {
+    case 1:
+        if (st.snooze_minutes <= 1) st.snooze_minutes = 30;
+        else st.snooze_minutes--;
+        break;
+    case 2:
+        st.ring_timeout_s = (uint16_t)(st.ring_timeout_s >= 300 ? 20 : st.ring_timeout_s + 10);
+        break;
+    default:
+        st.retry_delay_s = (uint16_t)(st.retry_delay_s >= 1800 ? 60 : st.retry_delay_s + 60);
+        break;
+    }
+    (void)rv_settings_save(&st);
+    alarm_cfg_refresh();
+}
+
+static void on_alarm_cfg_back(lv_event_t *e)
+{
+    (void)e;
+    show_alarms();
+}
+
+static lv_obj_t *make_cfg_row(lv_obj_t *parent, int y, const char *label, lv_obj_t **value, int which)
+{
+    make_label(parent, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, y, label);
+    lv_obj_t *row = lv_obj_create(parent);
+    lv_obj_set_size(row, 288, 34);
+    lv_obj_align(row, LV_ALIGN_TOP_MID, 0, y + 16);
+    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(row, 0, 0);
+    lv_obj_set_style_pad_all(row, 0, 0);
+    lv_obj_set_style_pad_column(row, 12, 0);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    /* un solo pulsante che scorre fra i valori ammessi */
+    lv_obj_t *b = make_icon_button(row, LV_SYMBOL_PLUS, &rv_icons_20, 34, COL_PANEL_HI, NULL);
+    lv_obj_add_event_cb(b, on_alarm_cfg_step, LV_EVENT_CLICKED, (void *)(intptr_t)which);
+    *value = make_label_auto(row, &rv_font_20, COL_TEXT, "-");
+    return row;
+}
+
+static void build_alarm_cfg(void)
+{
+    s_scr_alarm_cfg = lv_obj_create(NULL);
+    style_screen(s_scr_alarm_cfg);
+
+    make_label(s_scr_alarm_cfg, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 14, 2, rv_str.alarm_cfg);
+    lv_obj_t *back = make_back_button(s_scr_alarm_cfg, on_alarm_cfg_back, 40, 30);
+    lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -12, 0);
+
+    make_cfg_row(s_scr_alarm_cfg, 42, rv_str.snooze_minutes, &s_lbl_cfg_snooze, 1);
+    make_cfg_row(s_scr_alarm_cfg, 104, rv_str.ring_duration, &s_lbl_cfg_ring, 2);
+    make_cfg_row(s_scr_alarm_cfg, 166, rv_str.retry_after, &s_lbl_cfg_retry, 3);
+
+    make_label(s_scr_alarm_cfg, &rv_font_14, COL_DIM, LV_ALIGN_BOTTOM_LEFT, 16, -8, rv_str.alarm_cfg_hint);
+    alarm_cfg_refresh();
 }
 
 /* ---------------------------------------------------------------- modifica sveglia */
@@ -1690,6 +1783,7 @@ esp_err_t rv_ui_init(void)
 
     build_home();
     build_alarms();
+    build_alarm_cfg();
     build_edit();
     build_night();
     build_settings();

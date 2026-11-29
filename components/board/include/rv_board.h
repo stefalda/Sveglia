@@ -25,6 +25,9 @@ esp_err_t rv_board_init(void);
 /** Esito dei singoli inizializzatori del BSP (diagnostica/post-mortem). */
 const bsp_init_status_t *rv_board_status(void);
 
+/** Impulso di reset sul controller touch (EXIO0). */
+esp_err_t rv_board_touch_reset(void);
+
 /** Applica ai driver touch i flag (swap/mirror) salvati nelle impostazioni. */
 esp_err_t rv_board_apply_touch_flags(void);
 

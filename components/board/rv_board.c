@@ -87,6 +87,50 @@ static void touch_debug_task(void *arg)
 }
 #endif
 
+/** Impulso di reset sul CST3530 (EXIO0). Recupera il controller se si blocca. */
+esp_err_t rv_board_touch_reset(void)
+{
+    esp_io_expander_handle_t ex = bsp_get_io_expander_handle();
+    if (!ex) return ESP_ERR_INVALID_STATE;
+    (void)esp_io_expander_set_dir(ex, IO_LCD_TOUCH_RST, IO_EXPANDER_OUTPUT);
+    (void)esp_io_expander_set_level(ex, IO_LCD_TOUCH_RST, 0);
+    vTaskDelay(pdMS_TO_TICKS(12));
+    esp_err_t err = esp_io_expander_set_level(ex, IO_LCD_TOUCH_RST, 1);
+    vTaskDelay(pdMS_TO_TICKS(12));
+    ESP_LOGW(TAG, "reset del touch (EXIO0)");
+    return err;
+}
+
+/**
+ * Watchdog del touch: se il driver non riesce a leggere il controller per N volte
+ * di fila, prova a recuperarlo con un impulso di reset. Il CST3530 si era bloccato
+ * una volta (nessun punto riportato, un riavvio lo recuperava).
+ */
+static void touch_watchdog_task(void *arg)
+{
+    (void)arg;
+    esp_lcd_touch_handle_t tp = bsp_touch_get_handle();
+    if (!tp) {
+        ESP_LOGW(TAG, "touch watchdog: handle assente");
+        vTaskDelete(NULL);
+        return;
+    }
+    int errors = 0;
+    for (;;) {
+        if (esp_lcd_touch_read_data(tp) == ESP_OK) {
+            errors = 0;
+        } else {
+            errors++;
+            ESP_LOGW(TAG, "lettura touch fallita (%d di fila)", errors);
+        }
+        if (errors >= 5) {
+            errors = 0;
+            (void)rv_board_touch_reset();
+        }
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
+
 esp_err_t rv_board_apply_touch_flags(void)
 {
     esp_lcd_touch_handle_t tp = bsp_touch_get_handle();
@@ -191,11 +235,9 @@ esp_err_t rv_board_init(void)
     ESP_LOGI(TAG, "rotazione display %d, touch swap=%d mirror_x=%d mirror_y=%d", CONFIG_RV_DISPLAY_ROTATION,
              RV_TOUCH_SWAP, RV_TOUCH_MX, RV_TOUCH_MY);
     i2c_scan();
-#if CONFIG_RV_TOUCH_DEBUG
-    if (xTaskCreate(touch_debug_task, "touch_dbg", 3072, NULL, 4, NULL) != pdPASS) {
-        ESP_LOGW(TAG, "sonda touch non creata");
+    if (xTaskCreate(touch_watchdog_task, "touch_wd", 3072, NULL, 2, NULL) != pdPASS) {
+        ESP_LOGW(TAG, "watchdog touch non creato");
     }
-#endif
     return ESP_OK;
 }
 

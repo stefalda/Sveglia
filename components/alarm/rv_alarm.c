@@ -21,9 +21,9 @@ static const char *TAG = "rv_alarm";
  * i record di una versione precedente vengono scartati. */
 #define RV_ALARM_SCHEMA 2
 
-/* Se nessuno interagisce: la sveglia suona per RING_TIMEOUT_S, poi riprova una
- * volta sola dopo un ulteriore intervallo e infine si ferma. */
-#define RING_TIMEOUT_S 300
+/* Se nessuno interagisce: la sveglia suona per RING_TIMEOUT_S (1 minuto), poi
+ * riprova UNA volta dopo RETRY_ONCE_S (5 minuti) e infine si ferma. */
+#define RING_TIMEOUT_S 60
 #define RETRY_ONCE_S 300
 
 typedef struct {

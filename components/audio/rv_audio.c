@@ -44,6 +44,8 @@ static const char *TAG = "rv_audio";
  * con un minimo assoluto prudente. */
 #define KNOCK_ABS_DBFS (-55.0f) /* soglia assoluta sul segnale filtrato */
 #define KNOCK_ONSET_DB 10.0f    /* salto richiesto in 11 ms: distingue un urto da un rumore stazionario */
+#define KNOCK_HP_HZ 800.0f      /* banda alta di confronto */
+#define KNOCK_LF_DOMINANCE_DB 8.0f /* un urto sul tavolo è quasi tutto in bassa frequenza */
 #define KNOCK_SUB 4             /* sotto-finestre per chunk (~11 ms ciascuna) */
 #define KNOCK_MON_GAIN_DB 24.0f /* guadagno d'ingresso in ascolto (meno rumore) */
 #define KNOCK_ST_G_DB 40.0f     /* guadagno d'ingresso per il self-test */
@@ -82,6 +84,8 @@ static volatile bool s_monitor;
 static rv_audio_knock_cb_t s_knock_cb;
 static float s_lp;         /* stato del filtro passa-basso */
 static float s_sub_prev = -120.0f; /* ultimo livello di sotto-finestra */
+static float s_hp_y, s_hp_x_prev;  /* stato del passa-alto (banda alta) */
+static uint32_t s_reject_log_ms;
 static float s_floor_db = -60.0f;
 static uint32_t s_knock_last_ms;
 static uint32_t s_knock_first_ms;
@@ -287,23 +291,31 @@ static void selftest_step(void)
  *    la sua coda (o un rumore stazionario) non ha salti: così un colpo viene
  *    contato una volta sola e i rumori continui non passano.
  */
-static void knock_analyze(int frames, float *chunk_db, float *sub_db, float *onset_db)
+static void knock_analyze(int frames, float *chunk_db, float *sub_db, float *onset_db, float *hf_db)
 {
     const float w = 2.0f * (float)M_PI * KNOCK_LP_HZ / (float)RV_AUDIO_RATE;
     const float a = w / (1.0f + w);
+    const float wh = 2.0f * (float)M_PI * KNOCK_HP_HZ / (float)RV_AUDIO_RATE;
+    const float ah = 1.0f / (1.0f + wh);
     const int sub = frames / KNOCK_SUB;
 
     double total = 0.0;
     float prev = s_sub_prev;
     float best_onset = -120.0f;
     float best_db = -120.0f;
+    float best_hf = -120.0f;
 
     for (int k = 0; k < KNOCK_SUB; k++) {
         double acc = 0.0;
+        double acc_hf = 0.0;
         for (int i = 0; i < sub; i++) {
             const float x = (float)s_mic[(k * sub + i) * RV_AUDIO_CHANNELS];
             s_lp += a * (x - s_lp);
+            /* passa-alto del primo ordine: energia sopra ~800 Hz */
+            s_hp_y = ah * (s_hp_y + x - s_hp_x_prev);
+            s_hp_x_prev = x;
             acc += (double)s_lp * s_lp;
+            acc_hf += (double)s_hp_y * s_hp_y;
             total += (double)s_lp * s_lp;
         }
         const float db = dbfs_from_sum(acc, (uint32_t)sub);
@@ -311,6 +323,7 @@ static void knock_analyze(int frames, float *chunk_db, float *sub_db, float *ons
         if (onset > best_onset) {
             best_onset = onset;
             best_db = db;
+            best_hf = dbfs_from_sum(acc_hf, (uint32_t)sub);
         }
         prev = db;
     }
@@ -319,6 +332,7 @@ static void knock_analyze(int frames, float *chunk_db, float *sub_db, float *ons
     *chunk_db = dbfs_from_sum(total, (uint32_t)frames);
     *sub_db = best_db;
     *onset_db = best_onset;
+    *hf_db = best_hf;
 }
 
 static uint32_t now_ms(void)
@@ -326,7 +340,7 @@ static uint32_t now_ms(void)
     return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
 }
 
-static void knock_process(float db, float sub_db, float onset_db)
+static void knock_process(float db, float sub_db, float onset_db, float hf_db)
 {
     const uint32_t now = now_ms();
 
@@ -339,14 +353,25 @@ static void knock_process(float db, float sub_db, float onset_db)
     if (s_floor_db > -20.0f) s_floor_db = -20.0f;
 
     const float thr = fmaxf(KNOCK_ABS_DBFS, s_floor_db + KNOCK_MARGIN_DB);
-    /* un colpo è un ATTACCO netto che supera la soglia */
-    const bool above = (onset_db >= KNOCK_ONSET_DB) && (sub_db >= thr);
+    /* un colpo è un ATTACCO netto, sopra soglia e DOMINATO DALLE BASSE FREQUENZE:
+     * l'urto si trasmette meccanicamente al case, musica e voce hanno molta
+     * energia sopra 800 Hz. */
+    const bool strong = (onset_db >= KNOCK_ONSET_DB) && (sub_db >= thr);
+    const float dominance = sub_db - hf_db;
+    const bool mechanical = dominance >= KNOCK_LF_DOMINANCE_DB;
+    const bool above = strong && mechanical;
+
+    if (strong && !mechanical && (now - s_reject_log_ms) > 1000) {
+        s_reject_log_ms = now;
+        ESP_LOGI(TAG, "transiente scartato: %.1f dBFS, attacco %.1f dB, basse-alte %.1f dB (audio, non urto)",
+                 (double)sub_db, (double)onset_db, (double)dominance);
+    }
 
     if (above && (now - s_knock_last_ms) >= KNOCK_REFRACTORY_MS) {
         s_knock_last_ms = now;
         const bool is_second = (s_knock_count > 0) && ((now - s_knock_first_ms) <= KNOCK_DOUBLE_MS);
-        ESP_LOGI(TAG, "colpo: %.1f dBFS (attacco %.1f dB, fondo %.1f dBFS)%s", (double)sub_db, (double)onset_db,
-                 (double)s_floor_db, is_second ? " -> doppio" : "");
+        ESP_LOGI(TAG, "colpo: %.1f dBFS (attacco %.1f dB, basse-alte %.1f dB, fondo %.1f dBFS)%s", (double)sub_db,
+                 (double)onset_db, (double)dominance, (double)s_floor_db, is_second ? " -> doppio" : "");
         if (is_second) {
             s_knock_count = 0;
             if (s_knock_cb) s_knock_cb(2);
@@ -382,6 +407,8 @@ static void monitor_step(void)
         s_mon_ready = true;
         s_mon_grace_until = now_ms() + KNOCK_OPEN_GRACE_MS;
         s_lp = 0.0f;
+        s_hp_y = 0.0f;
+        s_hp_x_prev = 0.0f;
         s_sub_prev = -120.0f;
         s_floor_db = -60.0f;
         s_knock_count = 0;
@@ -394,8 +421,8 @@ static void monitor_step(void)
     if (s_playing) return;                    /* partita la riproduzione durante la lettura */
     if (now_ms() < s_mon_grace_until) return; /* assestamento / coda */
 
-    float db = 0.0f, sub_db = 0.0f, onset_db = 0.0f;
-    knock_analyze(CHUNK_FRAMES, &db, &sub_db, &onset_db);
+    float db = 0.0f, sub_db = 0.0f, onset_db = 0.0f, hf_db = -120.0f;
+    knock_analyze(CHUNK_FRAMES, &db, &sub_db, &onset_db, &hf_db);
 #if CONFIG_RV_AUDIO_KNOCK_TRACE
     if (sub_db > s_peak_db) s_peak_db = sub_db;
     if (++s_peak_chunks >= (5000 / 43)) { /* ~5 s */
@@ -405,7 +432,7 @@ static void monitor_step(void)
         s_peak_chunks = 0;
     }
 #endif
-    knock_process(db, sub_db, onset_db);
+    knock_process(db, sub_db, onset_db, hf_db);
     knock_tick();
 }
 

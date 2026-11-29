@@ -1,7 +1,7 @@
 /*******************************************************************************
  * Size: 28 px
  * Bpp: 4
- * Opts: --font /tmp/fonts/Montserrat-SemiBold.ttf -r 0x20-0x7F -r 0xA0-0xFF --size 28 --bpp 4 --format lvgl --no-compress --force-fast-kern-format --lv-include lvgl.h -o components/ui/fonts/rv_font_28.c
+ * Opts: --font /tmp/fonts/Montserrat-SemiBold.ttf -r 0x20-0x7F -r 0xA0-0xFF -r 0x2026 -r 0x2212 --size 28 --bpp 4 --format lvgl --no-compress --force-fast-kern-format --lv-include lvgl.h -o components/ui/fonts/rv_font_28.c
  ******************************************************************************/
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE
@@ -4052,7 +4052,21 @@ static LV_ATTRIBUTE_LARGE_CONST const uint8_t glyph_bitmap[] = {
     0xff, 0xef, 0xff, 0xf5, 0x0, 0x0, 0x0, 0x0,
     0x4f, 0xff, 0xff, 0xff, 0x80, 0x0, 0x0, 0x0,
     0x0, 0x4, 0xae, 0xfe, 0xb4, 0x0, 0x0, 0x0,
-    0x0, 0x0
+    0x0, 0x0,
+
+    /* U+2026 "…" */
+    0x6, 0x95, 0x0, 0x0, 0x69, 0x50, 0x0, 0x6,
+    0x95, 0x8, 0xff, 0xf6, 0x0, 0x9f, 0xff, 0x50,
+    0x9, 0xff, 0xf5, 0xdf, 0xff, 0xb0, 0xe, 0xff,
+    0xfa, 0x0, 0xef, 0xff, 0xab, 0xff, 0xf9, 0x0,
+    0xcf, 0xff, 0x80, 0xc, 0xff, 0xf8, 0x2c, 0xfb,
+    0x10, 0x2, 0xcf, 0xb1, 0x0, 0x2c, 0xfb, 0x10,
+
+    /* U+2212 "−" */
+    0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x1f,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xfd, 0x1f, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xfd, 0xc, 0xcc, 0xcc,
+    0xcc, 0xcc, 0xcc, 0xca
 };
 
 
@@ -4251,14 +4265,18 @@ static const lv_font_fmt_txt_glyph_dsc_t glyph_dsc[] = {
     {.bitmap_index = 27777, .adv_w = 305, .box_w = 15, .box_h = 21, .ofs_x = 2, .ofs_y = 0},
     {.bitmap_index = 27935, .adv_w = 259, .box_w = 18, .box_h = 26, .ofs_x = -1, .ofs_y = -5},
     {.bitmap_index = 28169, .adv_w = 307, .box_w = 17, .box_h = 26, .ofs_x = 2, .ofs_y = -5},
-    {.bitmap_index = 28390, .adv_w = 259, .box_w = 18, .box_h = 26, .ofs_x = -1, .ofs_y = -5}
+    {.bitmap_index = 28390, .adv_w = 259, .box_w = 18, .box_h = 26, .ofs_x = -1, .ofs_y = -5},
+    {.bitmap_index = 28624, .adv_w = 333, .box_w = 19, .box_h = 5, .ofs_x = 1, .ofs_y = 0},
+    {.bitmap_index = 28672, .adv_w = 264, .box_w = 14, .box_h = 4, .ofs_x = 1, .ofs_y = 8}
 };
 
 /*---------------------
  *  CHARACTER MAPPING
  *--------------------*/
 
-
+static const uint16_t unicode_list_3[] = {
+    0x0, 0x1ec
+};
 
 /*Collect the unicode lists and glyph_id offsets*/
 static const lv_font_fmt_txt_cmap_t cmaps[] =
@@ -4274,6 +4292,10 @@ static const lv_font_fmt_txt_cmap_t cmaps[] =
     {
         .range_start = 174, .range_length = 82, .glyph_id_start = 109,
         .unicode_list = NULL, .glyph_id_ofs_list = NULL, .list_length = 0, .type = LV_FONT_FMT_TXT_CMAP_FORMAT0_TINY
+    },
+    {
+        .range_start = 8230, .range_length = 493, .glyph_id_start = 191,
+        .unicode_list = unicode_list_3, .glyph_id_ofs_list = NULL, .list_length = 2, .type = LV_FONT_FMT_TXT_CMAP_SPARSE_TINY
     }
 };
 
@@ -4295,7 +4317,7 @@ static lv_font_fmt_txt_dsc_t font_dsc = {
     .cmaps = cmaps,
     .kern_dsc = NULL,
     .kern_scale = 0,
-    .cmap_num = 3,
+    .cmap_num = 4,
     .bpp = 4,
     .kern_classes = 0,
     .bitmap_format = 0,

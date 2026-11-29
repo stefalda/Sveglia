@@ -50,6 +50,7 @@ typedef struct {
     const char *connected;
     const char *temp_offset;
     const char *temp_hint;
+    const char *temp_heat;
     const char *rtc_ok;
     const char *rtc_missing;
     const char *scan;

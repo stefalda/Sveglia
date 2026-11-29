@@ -50,6 +50,8 @@ static const char *TAG = "rv_ui";
 #define RV_SYMBOL_NO_WIFI "\xEF\x81\x9E"
 /* Ingranaggio (Font Awesome gear, 0xF013): per il pulsante Impostazioni. */
 #define RV_SYMBOL_GEAR "\xEF\x80\x93"
+/* Freccia indietro (Font Awesome arrow-left, 0xF060). */
+#define RV_SYMBOL_BACK "\xEF\x81\xA0"
 
 static lv_obj_t *s_scr_home, *s_scr_alarms, *s_scr_edit, *s_scr_night, *s_scr_settings, *s_scr_wifi, *s_scr_sensors,
     *s_scr_touch, *s_scr_audio, *s_scr_ring;
@@ -166,6 +168,14 @@ static lv_obj_t *make_icon_button(lv_obj_t *parent, const char *symbol, const lv
     lv_obj_set_style_text_color(l, lv_color_hex(COL_TEXT), 0);
     lv_obj_center(l);
     if (cb) lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+    return b;
+}
+
+/** Pulsante "indietro" con sola icona (freccia). */
+static lv_obj_t *make_back_button(lv_obj_t *parent, lv_event_cb_t cb, int w, int h)
+{
+    lv_obj_t *b = make_icon_button(parent, RV_SYMBOL_BACK, &rv_icons_20, h, COL_PANEL_HI, cb);
+    lv_obj_set_size(b, w, h);
     return b;
 }
 
@@ -432,7 +442,7 @@ static void build_alarms(void)
     style_screen(s_scr_alarms);
 
     make_label(s_scr_alarms, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 14, 6, rv_str.alarms);
-    lv_obj_t *back = make_button(s_scr_alarms, rv_str.back, 84, 32, COL_PANEL_HI, on_alarms_back, NULL);
+    lv_obj_t *back = make_back_button(s_scr_alarms, on_alarms_back, 40, 32);
     lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -12, 4);
 
     s_list = lv_obj_create(s_scr_alarms);
@@ -670,7 +680,7 @@ static void build_edit(void)
     lv_obj_align(save, LV_ALIGN_TOP_LEFT, 14, 198);
     lv_obj_t *del = make_button(s_scr_edit, rv_str.delete, 94, 32, COL_PANEL_HI, on_edit_delete, NULL);
     lv_obj_align(del, LV_ALIGN_TOP_MID, 0, 198);
-    lv_obj_t *back = make_button(s_scr_edit, rv_str.back, 94, 32, COL_PANEL, on_edit_back, NULL);
+    lv_obj_t *back = make_back_button(s_scr_edit, on_edit_back, 94, 32);
     lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -14, 198);
 }
 
@@ -793,7 +803,7 @@ static void build_night(void)
     if (rv_settings_ptr()->auto_off_night) lv_obj_add_state(s_sw_auto_off, LV_STATE_CHECKED);
     lv_obj_add_event_cb(s_sw_auto_off, on_auto_off_changed, LV_EVENT_VALUE_CHANGED, NULL);
 
-    lv_obj_t *back = make_button(s_scr_night, rv_str.back, 104, 30, COL_PANEL, on_night_back, NULL);
+    lv_obj_t *back = make_back_button(s_scr_night, on_night_back, 104, 30);
     lv_obj_align(back, LV_ALIGN_BOTTOM_MID, 0, -6);
 }
 
@@ -926,7 +936,7 @@ static void build_settings(void)
     style_screen(s_scr_settings);
 
     make_label(s_scr_settings, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 14, 4, rv_str.settings);
-    lv_obj_t *back = make_button(s_scr_settings, rv_str.back, 84, 32, COL_PANEL_HI, on_settings_back, NULL);
+    lv_obj_t *back = make_back_button(s_scr_settings, on_settings_back, 40, 32);
     lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -12, 2);
 
     const rv_settings_t *st = rv_settings_ptr();
@@ -1018,7 +1028,7 @@ static void build_info(void)
     style_screen(s_scr_info);
 
     make_label(s_scr_info, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 14, 2, rv_str.info);
-    lv_obj_t *back = make_button(s_scr_info, rv_str.back, 84, 30, COL_PANEL_HI, on_info_back, NULL);
+    lv_obj_t *back = make_back_button(s_scr_info, on_info_back, 40, 30);
     lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -12, 0);
 
     s_lbl_info = make_label(s_scr_info, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 38, "");
@@ -1100,7 +1110,7 @@ static void build_wifi(void)
     style_screen(s_scr_wifi);
 
     make_label(s_scr_wifi, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 14, 4, rv_str.wifi);
-    lv_obj_t *back = make_button(s_scr_wifi, rv_str.back, 84, 32, COL_PANEL_HI, on_wifi_back, NULL);
+    lv_obj_t *back = make_back_button(s_scr_wifi, on_wifi_back, 40, 32);
     lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -12, 2);
 
     s_ta_ssid = lv_textarea_create(s_scr_wifi);
@@ -1250,7 +1260,7 @@ static void build_audio_test(void)
     style_screen(s_scr_audio);
 
     make_label(s_scr_audio, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 14, 2, rv_str.audio_test);
-    lv_obj_t *back = make_button(s_scr_audio, rv_str.back, 84, 30, COL_PANEL_HI, on_audio_back, NULL);
+    lv_obj_t *back = make_back_button(s_scr_audio, on_audio_back, 40, 30);
     lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -12, 0);
 
     s_lbl_at_state = make_label(s_scr_audio, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 16, 44, "");
@@ -1353,7 +1363,7 @@ static void build_touch(void)
     style_screen(s_scr_touch);
 
     make_label(s_scr_touch, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 14, 4, rv_str.touch);
-    lv_obj_t *back = make_button(s_scr_touch, rv_str.back, 84, 32, COL_PANEL_HI, on_touch_back, NULL);
+    lv_obj_t *back = make_back_button(s_scr_touch, on_touch_back, 40, 32);
     lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -12, 2);
 
     static const char *names[3];

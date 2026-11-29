@@ -21,6 +21,11 @@ static const char *TAG = "rv_alarm";
  * i record di una versione precedente vengono scartati. */
 #define RV_ALARM_SCHEMA 2
 
+/* Se nessuno interagisce: la sveglia suona per RING_TIMEOUT_S, poi riprova una
+ * volta sola dopo un ulteriore intervallo e infine si ferma. */
+#define RING_TIMEOUT_S 300
+#define RETRY_ONCE_S 300
+
 typedef struct {
     rv_alarm_cfg_t cfg;
     time_t next;
@@ -38,6 +43,8 @@ static SemaphoreHandle_t alarm_lock(void)
 }
 
 static bool s_ringing;
+static time_t s_ring_start;
+static bool s_auto_retried; /* il tentativo automatico è già stato usato */
 static uint32_t s_ring_id;
 static bool s_snoozed;
 static time_t s_snooze_until;
@@ -126,8 +133,10 @@ static void recalc_locked(time_t now)
     }
 }
 
-static void start_ring_locked(const rv_alarm_cfg_t *cfg)
+static void start_ring_locked(const rv_alarm_cfg_t *cfg, bool from_snooze)
 {
+    if (!from_snooze) s_auto_retried = false;
+    s_ring_start = rv_clock_now();
     s_ringing = true;
     s_ring_id = cfg->id;
     s_snoozed = false;
@@ -148,6 +157,7 @@ static void stop_ring_locked(void)
 {
     if (s_ringing) rv_audio_stop();
     s_ringing = false;
+    s_ring_start = 0;
     s_ring_id = 0;
     s_snoozed = false;
     s_snooze_until = 0;
@@ -173,8 +183,30 @@ static void alarm_task(void *arg)
             s_snooze_until = 0;
             for (int i = 0; i < s_count; i++) {
                 if (s_slots[i].cfg.id != id) continue;
-                start_ring_locked(&s_slots[i].cfg);
+                start_ring_locked(&s_slots[i].cfg, true);
                 break;
+            }
+        }
+
+        /* nessuno ha interagito: un solo tentativo automatico, poi si ferma */
+        if (s_ringing && s_ring_start > 0 && (now - s_ring_start) >= RING_TIMEOUT_S) {
+            if (!s_auto_retried) {
+                s_auto_retried = true;
+                rv_audio_stop();
+                s_ringing = false;
+                s_snoozed = true;
+                s_snooze_until = now + RETRY_ONCE_S;
+                ESP_LOGW(TAG, "nessuna interazione da %d s: riprovo tra %d s", RING_TIMEOUT_S, RETRY_ONCE_S);
+            } else {
+                ESP_LOGW(TAG, "nessuna interazione dopo il secondo tentativo: sveglia fermata");
+                uint32_t id = s_ring_id;
+                stop_ring_locked();
+                for (int i = 0; i < s_count; i++) {
+                    if (s_slots[i].cfg.id == id) {
+                        s_slots[i].next = rv_alarm_next_occurrence(&s_slots[i].cfg, now);
+                        break;
+                    }
+                }
             }
         }
 
@@ -192,7 +224,7 @@ static void alarm_task(void *arg)
 
             bool is_current = s_ringing && s_ring_id == slot->cfg.id;
             if (!s_ringing && !s_snoozed) {
-                start_ring_locked(&slot->cfg);
+                start_ring_locked(&slot->cfg, false);
             } else if (!is_current) {
                 /* Politica MVP: nessuna sovrapposizione audio. La sveglia in corso
                  * resta; la seconda occorrenza viene consumata e registrata. */
@@ -395,6 +427,7 @@ esp_err_t rv_alarm_snooze(void)
     rv_audio_stop();
     s_ringing = false;
     s_snoozed = true;
+    s_auto_retried = true; /* lo snooze manuale consuma il tentativo automatico */
     s_snooze_until = rv_clock_now() + (time_t)minutes * 60;
     ESP_LOGI(TAG, "snooze %u min (sveglia %u)", minutes, (unsigned)s_ring_id);
     xSemaphoreGive(s_lock);

@@ -73,6 +73,33 @@ def classic():
     return out
 
 
+SOURCES = OUT_DIR / "sources"
+
+
+def pretty_name(stem):
+    """'freesound_community-alarm-clock-short-6402' -> 'Alarm clock short'."""
+    t = stem.replace("freesound_community-", "").replace("_", "-")
+    parts = [p for p in t.split("-") if p and not p.isdigit()]
+    name = " ".join(parts).strip()
+    return (name[:1].upper() + name[1:]) if name else stem
+
+
+def extra_sounds():
+    """Ogni file in sounds/sources/ diventa una suoneria (mp3, wav, m4a...)."""
+    out = []
+    if not SOURCES.is_dir():
+        return out
+    sid = max(e[0] for e in BUILTIN) + 1
+    for f in sorted(SOURCES.iterdir()):
+        if f.suffix.lower() not in (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"):
+            continue
+        slug = "src_" + "".join(c if c.isalnum() else "_" for c in f.stem)[:24]
+        out.append((sid, slug, pretty_name(f.stem), convert(f)))
+        print(f"  + {f.name} -> id {sid} \"{pretty_name(f.stem)}\" ({len(out[-1][3]) // 1024} KB PCM)")
+        sid += 1
+    return out
+
+
 BUILTIN = [(1, "bell", "Campanella", bell),
            (2, "digital", "Bip digitale", digital),
            (3, "classic", "Sveglia classica", classic)]
@@ -122,12 +149,10 @@ def emit(entries):
 
 def main():
     entries = []
-    if len(sys.argv) == 3:
-        sid = max(e[0] for e in BUILTIN) + 1
-        entries.append((sid, "custom", sys.argv[2], convert(sys.argv[1])))
-        print(f"aggiunta suoneria custom '{sys.argv[2]}' (id {sid})")
     for sid, name, label, fn in BUILTIN:
         entries.append((sid, name, label, wav_bytes(fn())))
+    print("file in sounds/sources/:")
+    entries += extra_sounds()
     emit(entries)
 
 

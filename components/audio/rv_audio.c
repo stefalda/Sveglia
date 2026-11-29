@@ -14,7 +14,10 @@ static const char *TAG = "rv_audio";
 
 #define RV_AUDIO_RATE 24000
 #define RV_AUDIO_CHANNELS 2
-#define RV_AUDIO_CODEC_VOLUME 75
+/* Il volume dell'ES8311 è logaritmico: 75 non è "75 %" ma circa -13 dB.
+ * Teniamo il codec a 0 dB e controlliamo tutto in ampiezza nel PCM: un solo
+ * punto di regolazione, nessuna doppia attenuazione. */
+#define RV_AUDIO_CODEC_VOLUME 100
 
 #define CHUNK_FRAMES 1024
 #define BEEP_PERIOD_FRAMES (RV_AUDIO_RATE * 3 / 2) /* 1,5 s */
@@ -24,7 +27,8 @@ static const char *TAG = "rv_audio";
 
 #define FREQ_A 880.0f
 #define FREQ_B 660.0f
-#define AMPLITUDE 0.32f
+/* Fondo scala del tono: 0.85 lascia margine per non clippare prima dell'amplificatore. */
+#define AMPLITUDE 0.85f
 
 typedef enum { MODE_IDLE = 0, MODE_ALARM, MODE_BEEP } audio_mode_t;
 

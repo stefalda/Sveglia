@@ -133,10 +133,12 @@ static void start_ring_locked(const rv_alarm_cfg_t *cfg)
     s_snoozed = false;
     s_snooze_until = 0;
 
+    /* Il volume effettivo è quello globale delle impostazioni: il campo per-sveglia
+     * non è ancora esposto nella UI e resterebbe uno snapshot vecchio. */
     rv_settings_t st;
     rv_settings_get(&st);
-    uint8_t vol = cfg->volume ? cfg->volume : st.volume;
-    if (vol > st.volume) vol = st.volume;
+    (void)cfg;
+    uint8_t vol = st.volume;
 
     ESP_LOGI(TAG, "sveglia %u ATTIVA (%02u:%02u, volume %u)", (unsigned)cfg->id, cfg->hour, cfg->minute, vol);
     rv_audio_play_alarm(vol, 20000);

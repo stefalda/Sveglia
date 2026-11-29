@@ -72,7 +72,7 @@ static lv_obj_t *s_touch_btn[3], *s_marker, *s_lbl_touch_coord;
 /* sensori */
 static lv_obj_t *s_lbl_sens_temp, *s_lbl_sens_detail, *s_sl_temp_off, *s_lbl_temp_corr;
 /* sveglia attiva */
-static lv_obj_t *s_ring_time, *s_ring_days;
+static lv_obj_t *s_ring_time, *s_ring_days, *s_lbl_ring_snooze;
 static lv_obj_t *s_wake_layer;
 
 static rv_alarm_cfg_t s_edit_cfg;
@@ -1065,10 +1065,11 @@ static void build_ring(void)
     s_ring_time = make_label(s_scr_ring, &rv_font_64, COL_TEXT, LV_ALIGN_TOP_MID, 0, 28, "00:00");
     s_ring_days = make_label(s_scr_ring, &rv_font_16, COL_DIM, LV_ALIGN_TOP_MID, 0, 108, "");
 
-    lv_obj_t *snooze = make_button(s_scr_ring, rv_str.snooze, 140, 64, COL_PANEL_HI, on_ring_snooze, NULL);
-    lv_obj_align(snooze, LV_ALIGN_BOTTOM_LEFT, 14, -12);
-    lv_obj_t *stop = make_button(s_scr_ring, rv_str.stop, 140, 64, COL_ALARM, on_ring_stop, NULL);
-    lv_obj_align(stop, LV_ALIGN_BOTTOM_RIGHT, -14, -12);
+    lv_obj_t *snooze = make_button(s_scr_ring, rv_str.snooze, 146, 66, COL_PANEL_HI, on_ring_snooze, NULL);
+    lv_obj_align(snooze, LV_ALIGN_BOTTOM_LEFT, 12, -12);
+    s_lbl_ring_snooze = lv_obj_get_child(snooze, 0);
+    lv_obj_t *stop = make_button(s_scr_ring, rv_str.stop, 146, 66, COL_ALARM, on_ring_stop, NULL);
+    lv_obj_align(stop, LV_ALIGN_BOTTOM_RIGHT, -12, -12);
 }
 
 /* ---------------------------------------------------------------- tick */
@@ -1148,6 +1149,8 @@ static void update_home(void)
                 snprintf(buf, sizeof(buf), "%02u:%02u", a.hour, a.minute);
                 lv_label_set_text(s_ring_time, buf);
                 lv_label_set_text(s_ring_days, days);
+                snprintf(buf, sizeof(buf), "%s %u min", rv_str.snooze, (unsigned)rv_settings_ptr()->snooze_minutes);
+                lv_label_set_text(s_lbl_ring_snooze, buf);
             }
             s_ring_shown = true;
             load_screen(s_scr_ring);

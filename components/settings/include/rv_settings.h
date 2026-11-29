@@ -15,7 +15,7 @@
 #include "esp_err.h"
 #include "rv_night.h"
 
-#define RV_SCHEMA_VERSION 6
+#define RV_SCHEMA_VERSION 7
 #define RV_TZ_LEN 48
 #define RV_SSID_LEN 32
 #define RV_PASS_LEN 64
@@ -59,6 +59,11 @@ typedef struct {
      *   corretta = grezza + min + (max - min) * luminosità/100 */
     int8_t temp_corr_min_dc;
     int8_t temp_corr_max_dc;
+
+    /* Soglia dei gesti da colpo (accelerometro), in centesimi di g.
+     * Dipende dall'accoppiamento meccanico: va tarata con l'enclosure montata.
+     * 0 = gesti disattivati. */
+    uint16_t knock_thr_cg;
 
     /* Mappatura del touch (bit0 swap_xy, bit1 mirror_x, bit2 mirror_y).
      * Regolabile dalla schermata "Touch" senza riflashare. */

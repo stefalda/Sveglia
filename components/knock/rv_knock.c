@@ -7,6 +7,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "rv_settings.h"
 
 static const char *TAG = "rv_knock";
 
@@ -17,8 +18,9 @@ static const char *TAG = "rv_knock";
 #define SINGLE_DELAY_MS DOUBLE_MS
 /* Il driver restituisce g (|a| a riposo = 1.00, verificato sul campo).
  * Un colpo sul comodino dà frazioni di g; tastiera e musica molto meno. */
-#define THR_REL 0.15f /* deviazione minima (frazione di |g|) = 0.15 g */
-#define THR_MIN 0.10f /* minimo assoluto in g */
+/* Soglia in centesimi di g, dalle impostazioni (0 = gesti disattivati).
+ * La taratura dipende dall'accoppiamento meccanico: con l'enclosure montata
+ * basta battere sul piano e leggere i picchi nel log per sceglierla. */
 #define BASE_TAU 200   /* campioni per la baseline (~2 s) */
 
 static volatile rv_knock_cb_t s_cb;
@@ -59,8 +61,8 @@ static void knock_task(void *arg)
         }
 
         const float dev = fabsf(mag - s_base);
-        float thr = THR_REL * s_base;
-        if (thr < THR_MIN) thr = THR_MIN;
+        const uint16_t thr_cg = rv_settings_ptr()->knock_thr_cg;
+        const float thr = (float)thr_cg / 100.0f;
 
         if (dev > s_peak_dev) s_peak_dev = dev;
         if (++s_peak_count >= (5000 / POLL_MS)) {
@@ -70,7 +72,7 @@ static void knock_task(void *arg)
             s_peak_count = 0;
         }
 
-        if (dev > thr && (now - s_event_ms) >= REFRACTORY_MS) {
+        if (thr_cg != 0 && dev > thr && (now - s_event_ms) >= REFRACTORY_MS) {
             s_event_ms = now;
             s_last_dev = dev;
 

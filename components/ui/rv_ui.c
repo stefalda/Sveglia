@@ -69,7 +69,8 @@ static lv_obj_t *s_sl_bright, *s_sl_volume, *s_lbl_info, *s_lbl_night;
 /* wifi */
 static lv_obj_t *s_ta_ssid, *s_ta_pass, *s_kb, *s_lbl_wifi_status;
 /* touch */
-static lv_obj_t *s_touch_btn[3], *s_marker, *s_lbl_touch_coord;
+static lv_obj_t *s_touch_btn[3], *s_marker, *s_lbl_touch_coord, *s_lbl_knock_thr;
+static bool s_knock_thr_dirty;
 /* test audio */
 static lv_obj_t *s_lbl_at_state, *s_lbl_at_numbers, *s_lbl_at_result;
 /* sensori */
@@ -1170,9 +1171,35 @@ static void on_touch_flag(lv_event_t *e)
     touch_restyle();
 }
 
+static void knock_thr_refresh(void)
+{
+    char buf[32];
+    uint16_t cg = rv_settings_ptr()->knock_thr_cg;
+    if (cg == 0) snprintf(buf, sizeof(buf), "%s", rv_str.off);
+    else snprintf(buf, sizeof(buf), "%.2f g", (double)cg / 100.0);
+    lv_label_set_text(s_lbl_knock_thr, buf);
+}
+
+static void on_knock_thr(lv_event_t *e)
+{
+    const int delta = (int)(intptr_t)lv_event_get_user_data(e);
+    rv_settings_t st;
+    rv_settings_get(&st);
+    int v = (int)st.knock_thr_cg + delta;
+    if (v < 0) v = 0;
+    if (v > 200) v = 200;
+    st.knock_thr_cg = (uint16_t)v;
+    (void)rv_settings_save(&st);
+    s_knock_thr_dirty = false;
+    knock_thr_refresh();
+}
+
 static void on_touch_back(lv_event_t *e)
 {
     (void)e;
+    if (s_knock_thr_dirty) {
+        s_knock_thr_dirty = false;
+    }
     load_screen(s_scr_settings);
 }
 
@@ -1194,8 +1221,27 @@ static void build_touch(void)
         lv_obj_align(s_touch_btn[i], LV_ALIGN_TOP_LEFT, 14, 46 + i * 40);
     }
 
-    make_label(s_scr_touch, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 14, 172, rv_str.touch_hint);
-    s_lbl_touch_coord = make_label(s_scr_touch, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 14, 208, "");
+    /* soglia dei gesti da colpo (dipende dall'accoppiamento meccanico) */
+    make_label(s_scr_touch, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 14, 166, rv_str.knock_thr);
+    lv_obj_t *krow = lv_obj_create(s_scr_touch);
+    lv_obj_set_size(krow, 140, 34);
+    lv_obj_align(krow, LV_ALIGN_TOP_LEFT, 14, 182);
+    lv_obj_set_style_bg_opa(krow, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(krow, 0, 0);
+    lv_obj_set_style_pad_all(krow, 0, 0);
+    lv_obj_set_style_pad_column(krow, 10, 0);
+    lv_obj_remove_flag(krow, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_flex_flow(krow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(krow, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_t *kminus = make_icon_button(krow, LV_SYMBOL_MINUS, &rv_icons_20, 32, COL_PANEL_HI, NULL);
+    lv_obj_add_event_cb(kminus, on_knock_thr, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
+    lv_obj_add_event_cb(kminus, on_knock_thr, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(intptr_t)-1);
+    s_lbl_knock_thr = make_label_auto(krow, &rv_font_20, COL_TEXT, "0.12 g");
+    lv_obj_t *kplus = make_icon_button(krow, LV_SYMBOL_PLUS, &rv_icons_20, 32, COL_PANEL_HI, NULL);
+    lv_obj_add_event_cb(kplus, on_knock_thr, LV_EVENT_CLICKED, (void *)(intptr_t)1);
+    lv_obj_add_event_cb(kplus, on_knock_thr, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(intptr_t)1);
+
+    s_lbl_touch_coord = make_label(s_scr_touch, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 14, 218, "");
 
     /* area di prova con 4 riferimenti agli angoli */
     lv_obj_t *area = lv_obj_create(s_scr_touch);

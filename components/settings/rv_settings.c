@@ -105,6 +105,26 @@ typedef struct {
     int8_t temp_heat_dc;
 } rv_settings_v5_t;
 
+/* Layout v6: identico a v7 ma senza knock_thr_cg. */
+typedef struct {
+    uint32_t schema_version;
+    char tz[RV_TZ_LEN];
+    char wifi_ssid[RV_SSID_LEN + 1];
+    char wifi_pass[RV_PASS_LEN + 1];
+    uint8_t bright_day;
+    uint8_t bright_night;
+    uint16_t night_start_min[RV_NIGHT_DAYS];
+    uint16_t night_end_min[RV_NIGHT_DAYS];
+    bool auto_brightness;
+    uint8_t volume;
+    uint8_t snooze_minutes;
+    bool presence_enabled;
+    uint16_t presence_timeout_s;
+    int8_t temp_corr_min_dc;
+    int8_t temp_corr_max_dc;
+    uint8_t touch_flags;
+} rv_settings_v6_t;
+
 static rv_settings_t s_cfg;
 static SemaphoreHandle_t s_lock;
 static rv_settings_listener_t s_listener;
@@ -143,6 +163,9 @@ static void settings_defaults(rv_settings_t *s)
     s->presence_timeout_s = RV_DEFAULT_PRESENCE_TIMEOUT_S;
     s->temp_corr_min_dc = 0;
     s->temp_corr_max_dc = -15; /* default: il display scalda ~1.5 °C al 100 % */
+    /* soglia prudente: con la board appesa al cavo non c'è accoppiamento
+     * meccanico e i colpi non arrivano; si abbassa quando c'è l'enclosure */
+    s->knock_thr_cg = 12;
     s->touch_flags = (uint8_t)(RV_DEF_SWAP | RV_DEF_MX | RV_DEF_MY);
 }
 
@@ -177,6 +200,7 @@ esp_err_t rv_settings_validate(const rv_settings_t *s)
     if (s->temp_corr_min_dc < -100 || s->temp_corr_min_dc > 100) return ESP_ERR_INVALID_ARG;
     if (s->temp_corr_max_dc < -100 || s->temp_corr_max_dc > 100) return ESP_ERR_INVALID_ARG;
     if (s->touch_flags & 0xF8) return ESP_ERR_INVALID_ARG;
+    if (s->knock_thr_cg > 200) return ESP_ERR_INVALID_ARG;
     if (s->wifi_ssid[RV_SSID_LEN] != '\0') return ESP_ERR_INVALID_ARG;
     if (s->wifi_pass[RV_PASS_LEN] != '\0') return ESP_ERR_INVALID_ARG;
     return ESP_OK;
@@ -320,6 +344,30 @@ static void migrate_from_v5(const rv_settings_v5_t *old, rv_settings_t *out)
     settings_sanitize(out);
 }
 
+/* Migrazione v6 -> v7: aggiunge la soglia dei colpi. */
+static void migrate_from_v6(const rv_settings_v6_t *old, rv_settings_t *out)
+{
+    settings_defaults(out);
+    memcpy(out->tz, old->tz, sizeof(out->tz));
+    memcpy(out->wifi_ssid, old->wifi_ssid, sizeof(out->wifi_ssid));
+    memcpy(out->wifi_pass, old->wifi_pass, sizeof(out->wifi_pass));
+    out->bright_day = old->bright_day;
+    out->bright_night = old->bright_night;
+    for (int i = 0; i < RV_NIGHT_DAYS; i++) {
+        out->night_start_min[i] = old->night_start_min[i];
+        out->night_end_min[i] = old->night_end_min[i];
+    }
+    out->auto_brightness = old->auto_brightness;
+    out->volume = old->volume;
+    out->snooze_minutes = old->snooze_minutes;
+    out->presence_enabled = old->presence_enabled;
+    out->presence_timeout_s = old->presence_timeout_s;
+    out->temp_corr_min_dc = old->temp_corr_min_dc;
+    out->temp_corr_max_dc = old->temp_corr_max_dc;
+    out->touch_flags = old->touch_flags;
+    settings_sanitize(out);
+}
+
 static esp_err_t settings_load_from_nvs(rv_settings_t *out)
 {
     nvs_handle_t h;
@@ -341,6 +389,15 @@ static esp_err_t settings_load_from_nvs(rv_settings_t *out)
     if (version == RV_SCHEMA_VERSION) {
         if (len != sizeof(rv_settings_t)) return ESP_ERR_INVALID_SIZE;
         memcpy(out, raw, sizeof(*out));
+        return ESP_OK;
+    }
+    if (version == 6) {
+        if (len != sizeof(rv_settings_v6_t)) return ESP_ERR_INVALID_SIZE;
+        rv_settings_v6_t old;
+        memcpy(&old, raw, sizeof(old));
+        ESP_LOGI(TAG, "migrazione impostazioni v6 -> v%d", RV_SCHEMA_VERSION);
+        migrate_from_v6(&old, out);
+        (void)rv_settings_save(out);
         return ESP_OK;
     }
     if (version == 5) {

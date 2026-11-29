@@ -42,10 +42,10 @@ static const char *TAG = "rv_audio";
 /* Misure sul campo (guadagno 24 dB): fondo -77 dBFS, rumore di stanza fino a
  * -66 dBFS, colpi sul comodino -38..-52 dBFS. La soglia sta 20 dB sopra il fondo
  * con un minimo assoluto prudente. */
-#define KNOCK_ABS_DBFS (-55.0f) /* soglia assoluta sul segnale filtrato */
-#define KNOCK_ONSET_DB 10.0f    /* salto richiesto in 11 ms: distingue un urto da un rumore stazionario */
+#define KNOCK_ABS_DBFS (-62.0f) /* soglia assoluta sul segnale filtrato */
+#define KNOCK_ONSET_DB 9.0f    /* salto richiesto in 11 ms: distingue un urto da un rumore stazionario */
 #define KNOCK_HP_HZ 1500.0f     /* banda alta di confronto */
-#define KNOCK_LF_DOMINANCE_DB 7.0f /* un urto sul tavolo è quasi tutto in bassa frequenza */
+#define KNOCK_LF_DOMINANCE_DB 6.5f /* un urto sul tavolo è quasi tutto in bassa frequenza */
 /* Un gesto deve iniziare dopo un silenzio: la digitazione su una tastiera sullo
  * stesso piano produce eventi isolati identici a un colpo (stesso livello, stesso
  * spettro), ma in sequenza ravvicinata. */
@@ -53,7 +53,7 @@ static const char *TAG = "rv_audio";
 #define KNOCK_SUB 4             /* sotto-finestre per chunk (~11 ms ciascuna) */
 #define KNOCK_MON_GAIN_DB 24.0f /* guadagno d'ingresso in ascolto (meno rumore) */
 #define KNOCK_ST_G_DB 40.0f     /* guadagno d'ingresso per il self-test */
-#define KNOCK_MARGIN_DB 20.0f   /* sopra il fondo di rumore */
+#define KNOCK_MARGIN_DB 14.0f   /* sopra il fondo di rumore */
 #define KNOCK_REFRACTORY_MS 120 /* isola l'urto, ma lascia passare un secondo colpo */
 #define KNOCK_DOUBLE_MS 650     /* finestra per il colpo doppio (sul tavolo è più lenta) */
 #define KNOCK_OPEN_GRACE_MS 450 /* assestamento dopo l'apertura del codec */
@@ -369,10 +369,15 @@ static void knock_process(float db, float sub_db, float onset_db, float hf_db)
     const bool mechanical = dominance >= KNOCK_LF_DOMINANCE_DB;
     const bool above = strong && mechanical;
 
-    if (strong && !mechanical && (now - s_reject_log_ms) > 1000) {
+    if (!above && (now - s_reject_log_ms) > 1000 && (onset_db >= KNOCK_ONSET_DB - 3.0f)) {
         s_reject_log_ms = now;
-        ESP_LOGI(TAG, "transiente scartato: %.1f dBFS, attacco %.1f dB, basse-alte %.1f dB (audio, non urto)",
-                 (double)sub_db, (double)onset_db, (double)dominance);
+        if (!mechanical) {
+            ESP_LOGI(TAG, "scartato (audio): %.1f dBFS, attacco %.1f dB, basse-alte %.1f dB", (double)sub_db,
+                     (double)onset_db, (double)dominance);
+        } else {
+            ESP_LOGI(TAG, "scartato (debole): %.1f dBFS, attacco %.1f dB, basse-alte %.1f dB, soglia %.1f",
+                     (double)sub_db, (double)onset_db, (double)dominance, (double)thr);
+        }
     }
 
     if (above && (now - s_knock_last_ms) >= KNOCK_REFRACTORY_MS) {

@@ -10,12 +10,16 @@ menu "Radiosveglia — display e touch"
             usare 270.
 
     config RV_TOUCH_SWAP_XY
-        bool "Touch: scambia X/Y (necessario per landscape)"
-        default y
+        bool "Touch: scambia X/Y"
+        default n
+        help
+            Il CST3530 di questa board riporta gia' le coordinate in landscape
+            (x 0..320, y 0..240): lo scambio NON serve e, se attivo, porta le
+            coordinate fuori schermo.
 
     config RV_TOUCH_MIRROR_X
         bool "Touch: specchia X"
-        default y
+        default n
 
     config RV_TOUCH_MIRROR_Y
         bool "Touch: specchia Y"

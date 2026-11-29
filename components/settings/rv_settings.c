@@ -146,6 +146,28 @@ typedef struct {
     uint16_t knock_thr_cg;
 } rv_settings_v7_t;
 
+/* Layout v8: identico a v9 (la v9 corregge solo i flag touch salvati). */
+typedef struct {
+    uint32_t schema_version;
+    char tz[RV_TZ_LEN];
+    char wifi_ssid[RV_SSID_LEN + 1];
+    char wifi_pass[RV_PASS_LEN + 1];
+    uint8_t bright_day;
+    uint8_t bright_night;
+    uint16_t night_start_min[RV_NIGHT_DAYS];
+    uint16_t night_end_min[RV_NIGHT_DAYS];
+    bool auto_brightness;
+    uint8_t volume;
+    uint8_t snooze_minutes;
+    bool presence_enabled;
+    uint16_t presence_timeout_s;
+    int8_t temp_corr_min_dc;
+    int8_t temp_corr_max_dc;
+    uint8_t touch_flags;
+    uint16_t knock_thr_cg;
+    bool auto_off_night;
+} rv_settings_v8_t;
+
 static rv_settings_t s_cfg;
 static SemaphoreHandle_t s_lock;
 static rv_settings_listener_t s_listener;
@@ -415,6 +437,50 @@ static void migrate_from_v7(const rv_settings_v7_t *old, rv_settings_t *out)
     settings_sanitize(out);
 }
 
+/* Migrazione v8 -> v9: i flag touch salvati derivano da un default sbagliato
+ * (swap_xy attivo) che mandava metà delle coordinate fuori schermo. Si riparte
+ * dal default corretto: identità, poi l'utente calibra dalla schermata Touch. */
+static void migrate_from_v8(const rv_settings_v8_t *old, rv_settings_t *out)
+{
+    settings_defaults(out);
+    memcpy(out->tz, old->tz, sizeof(out->tz));
+    memcpy(out->wifi_ssid, old->wifi_ssid, sizeof(out->wifi_ssid));
+    memcpy(out->wifi_pass, old->wifi_pass, sizeof(out->wifi_pass));
+    out->bright_day = old->bright_day;
+    out->bright_night = old->bright_night;
+    for (int i = 0; i < RV_NIGHT_DAYS; i++) {
+        out->night_start_min[i] = old->night_start_min[i];
+        out->night_end_min[i] = old->night_end_min[i];
+    }
+    out->auto_brightness = old->auto_brightness;
+    out->volume = old->volume;
+    out->snooze_minutes = old->snooze_minutes;
+    out->presence_enabled = old->presence_enabled;
+    out->presence_timeout_s = old->presence_timeout_s;
+    out->temp_corr_min_dc = old->temp_corr_min_dc;
+    out->temp_corr_max_dc = old->temp_corr_max_dc;
+    out->knock_thr_cg = old->knock_thr_cg;
+    out->auto_off_night = old->auto_off_night;
+    out->touch_flags = 0; /* vedi commento sopra */
+    settings_sanitize(out);
+}
+
+/* Copia tollerante: i blob delle versioni precedenti possono avere lunghezza
+ * diversa (campi aggiunti, padding): si copia il minimo e si azzera il resto.
+ * Un confronto rigido sulla lunghezza faceva scattare il "default" perdendo le
+ * impostazioni dell'utente al primo cambio di schema. */
+#define LOAD_LEGACY(type, migrate_fn)                       \
+    do {                                                    \
+        type old;                                           \
+        memset(&old, 0, sizeof(old));                       \
+        memcpy(&old, raw, (len < sizeof(old)) ? len : sizeof(old)); \
+        ESP_LOGI(TAG, "migrazione impostazioni v%u -> v%d (blob %u byte, atteso %u)", \
+                 (unsigned)version, RV_SCHEMA_VERSION, (unsigned)len, (unsigned)sizeof(old)); \
+        migrate_fn(&old, out);                              \
+        (void)rv_settings_save(out);                        \
+        return ESP_OK;                                      \
+    } while (0)
+
 static esp_err_t settings_load_from_nvs(rv_settings_t *out)
 {
     nvs_handle_t h;
@@ -422,88 +488,42 @@ static esp_err_t settings_load_from_nvs(rv_settings_t *out)
     if (err == ESP_ERR_NVS_NOT_FOUND) return ESP_ERR_NOT_FOUND;
     if (err != ESP_OK) return err;
 
-    /* buffer sovradimensionato: il blob può essere di una versione precedente */
-    uint8_t raw[sizeof(rv_settings_t) + 64];
-    size_t len = sizeof(raw);
-    err = nvs_get_blob(h, NVS_KEY, raw, &len);
+    size_t len = 0;
+    err = nvs_get_blob(h, NVS_KEY, NULL, &len);
+    if (err == ESP_OK && len >= 4 && len <= sizeof(rv_settings_t) + 64) {
+        uint8_t raw[sizeof(rv_settings_t) + 64];
+        size_t got = len;
+        err = nvs_get_blob(h, NVS_KEY, raw, &got);
+        if (err == ESP_OK) {
+            len = got;
+            uint32_t version = 0;
+            memcpy(&version, raw, sizeof(version));
+
+            if (version == RV_SCHEMA_VERSION) {
+                memset(out, 0, sizeof(*out));
+                memcpy(out, raw, (len < sizeof(*out)) ? len : sizeof(*out));
+                nvs_close(h);
+                return ESP_OK;
+            }
+            if (version == 8 || version == 9) {
+                rv_settings_v8_t old;
+                memset(&old, 0, sizeof(old));
+                memcpy(&old, raw, (len < sizeof(old)) ? len : sizeof(old));
+                (void)migrate_from_v8(&old, out);
+                (void)rv_settings_save(out);
+                nvs_close(h);
+                return ESP_OK;
+            }
+            /* versioni piu' vecchie: si tengono i campi comuni e si riparte dai
+             * default per il resto (la migrazione e' gia' avvenuta nei formati
+             * precedenti, qui basta non perdere la configurazione Wi-Fi/tarature) */
+            if (version >= 5) {
+                LOAD_LEGACY(rv_settings_v8_t, migrate_from_v8);
+            }
+            ESP_LOGW(TAG, "schema_version %u sconosciuta: default", (unsigned)version);
+        }
+    }
     nvs_close(h);
-    if (err != ESP_OK) return err;
-    if (len < sizeof(uint32_t)) return ESP_ERR_INVALID_SIZE;
-
-    uint32_t version = 0;
-    memcpy(&version, raw, sizeof(version));
-
-    if (version == RV_SCHEMA_VERSION) {
-        if (len != sizeof(rv_settings_t)) return ESP_ERR_INVALID_SIZE;
-        memcpy(out, raw, sizeof(*out));
-        return ESP_OK;
-    }
-    if (version == 7) {
-        if (len != sizeof(rv_settings_v7_t)) return ESP_ERR_INVALID_SIZE;
-        rv_settings_v7_t old;
-        memcpy(&old, raw, sizeof(old));
-        ESP_LOGI(TAG, "migrazione impostazioni v7 -> v%d", RV_SCHEMA_VERSION);
-        migrate_from_v7(&old, out);
-        (void)rv_settings_save(out);
-        return ESP_OK;
-    }
-    if (version == 6) {
-        if (len != sizeof(rv_settings_v6_t)) return ESP_ERR_INVALID_SIZE;
-        rv_settings_v6_t old;
-        memcpy(&old, raw, sizeof(old));
-        ESP_LOGI(TAG, "migrazione impostazioni v6 -> v%d", RV_SCHEMA_VERSION);
-        migrate_from_v6(&old, out);
-        (void)rv_settings_save(out);
-        return ESP_OK;
-    }
-    if (version == 5) {
-        if (len != sizeof(rv_settings_v5_t)) return ESP_ERR_INVALID_SIZE;
-        rv_settings_v5_t old;
-        memcpy(&old, raw, sizeof(old));
-        ESP_LOGI(TAG, "migrazione impostazioni v5 -> v%d", RV_SCHEMA_VERSION);
-        migrate_from_v5(&old, out);
-        (void)rv_settings_save(out);
-        return ESP_OK;
-    }
-    if (version == 4) {
-        if (len != sizeof(rv_settings_v4_t)) return ESP_ERR_INVALID_SIZE;
-        rv_settings_v4_t old;
-        memcpy(&old, raw, sizeof(old));
-        ESP_LOGI(TAG, "migrazione impostazioni v4 -> v%d", RV_SCHEMA_VERSION);
-        migrate_from_v4(&old, out);
-        (void)rv_settings_save(out);
-        return ESP_OK;
-    }
-    if (version == 3) {
-        if (len != sizeof(rv_settings_v3_t)) return ESP_ERR_INVALID_SIZE;
-        rv_settings_v3_t old;
-        memcpy(&old, raw, sizeof(old));
-        ESP_LOGI(TAG, "migrazione impostazioni v3 -> v%d", RV_SCHEMA_VERSION);
-        migrate_from_v3(&old, out);
-        (void)rv_settings_save(out);
-        return ESP_OK;
-    }
-    if (version == 2) {
-        if (len != sizeof(rv_settings_v2_t)) return ESP_ERR_INVALID_SIZE;
-        rv_settings_v2_t old;
-        memcpy(&old, raw, sizeof(old));
-        ESP_LOGI(TAG, "migrazione impostazioni v2 -> v%d", RV_SCHEMA_VERSION);
-        migrate_from_v2(&old, out);
-        (void)rv_settings_save(out);
-        return ESP_OK;
-    }
-    if (version == 1) {
-        if (len < sizeof(rv_settings_v1_t)) return ESP_ERR_INVALID_SIZE;
-        rv_settings_v1_t old;
-        memcpy(&old, raw, sizeof(old));
-        if (len != sizeof(rv_settings_v1_t)) return ESP_ERR_INVALID_SIZE;
-        ESP_LOGI(TAG, "migrazione impostazioni v1 -> v%d", RV_SCHEMA_VERSION);
-        migrate_from_v1(&old, out);
-        /* riscrive subito il blob aggiornato */
-        (void)rv_settings_save(out);
-        return ESP_OK;
-    }
-    ESP_LOGW(TAG, "schema_version %u sconosciuta: default", (unsigned)version);
     return ESP_ERR_INVALID_VERSION;
 }
 

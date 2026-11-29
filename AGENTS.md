@@ -1,0 +1,163 @@
+# AGENTS.md — contesto di lavoro sulla radiosveglia
+
+Documento per chi riprende il progetto (umano o agente). Contiene **stato reale**,
+**decisioni con il perché** e i **trabocchetti già pagati**: leggerlo prima di toccare
+il codice evita di ripetere errori già costati tempo.
+
+Ultimo aggiornamento: 29/11/2026.
+
+---
+
+## 1. Cos'è e dov'è
+
+Radiosveglia da comodino su **Waveshare ESP32-C5-Touch-LCD-2.8**: ESP-IDF + LVGL 9.5,
+UI in italiano, offline-first. Specifica completa in `radiosveglia_spec.md`,
+ricognizione hardware in `docs/HARDWARE.md`, architettura in `docs/ARCHITECTURE.md`,
+bring-up in `docs/BRINGUP.md`.
+
+| Cosa | Dove/valore |
+|---|---|
+| Toolchain | **ESP-IDF v5.5.5** in `~/esp/esp-idf` (`source ~/esp/esp-idf/export.sh`) |
+| Board | `/dev/cu.usbmodem1101` (USB-Serial/JTAG nativo) |
+| Chip reale | ESP32-C5HR8, rev v1.2, 32 MB flash, 8 MB PSRAM |
+| Partizioni | `partitions.csv`: nvs 24K, phy_init, factory **6 MB**, storage 4 MB |
+| App | ~2,2 MB su 6 MB (64% libero) |
+| Backup factory | `.backups/esp32c5_factory_full_32MB.bin` (git-ignored) |
+
+```bash
+source ~/esp/esp-idf/export.sh
+idf.py build
+idf.py -p /dev/cu.usbmodem1101 -b 230400 flash
+make -C test_host run              # 48 assert sulla logica sveglie
+python3 tools/check_font_coverage.py
+```
+
+⚠ **Prima di flashare chiudi ogni cattura seriale** (`pkill -f "\.log"`): se un processo
+Python tiene aperta la porta, esptool si interrompe a metà scrittura e la board resta
+con un firmware parziale (recuperabile riflashando, ma si perde tempo).
+
+---
+
+## 2. Struttura
+
+```
+main/                 bootstrap: ordine di init documentato in main.c
+components/
+  esp32_c5_touch_lcd_2_8/   BSP Waveshare VENDORIZZATO + patch locale (vedi sotto)
+  waveshare__esp_lcd_touch_cst3530/, pedrominatel__shtc3/   driver vendorizzati
+  board/      init hardware, luminosità/schermo, touch, batteria
+  settings/   rv_settings (NVS in formato TLV) + rv_night (fascia notte per giorno, puro)
+  clock/      TZ POSIX, bootstrap da RTC, riallineamento RTC dopo NTP
+  alarm/      rv_alarm_core (puro, testato su host) + rv_alarm (scheduler, NVS, audio)
+  audio/      toni sintetici + WAV incorporati (sounds/), rampa volume, self-test
+  sensors/    SHTC3 (30 s) + BH1750 opzionale + temperatura die IMU
+  knock/      rilevamento colpi da ACCELEROMETRO (default disattivato)
+  presence/   interfaccia radar LD2410C (stub)
+  network/    Wi-Fi STA + backoff, SNTP, scan
+  ui/         schermate LVGL + stringhe IT + font propri (fonts/) + Kconfig
+test_host/            test della logica pura (Makefile, nessuna ESP-IDF)
+tools/                check_font_coverage.py, make_sounds.py, enclosure.py, preview3d.py
+enclosure/            STL generati + README con misure e assemblaggio
+```
+
+---
+
+## 3. Decisioni prese (e perché)
+
+| Tema | Decisione | Perché |
+|---|---|---|
+| Orientamento | **landscape 320×240**, `CONFIG_RV_DISPLAY_ROTATION=90` | il comodino è largo; la spec chiedeva leggibilità a distanza |
+| Rotazione pannello | applicata **al pannello** (swap_xy+mirror) nel BSP, non dall'adapter | `esp_lv_adapter` rifiuta di ruotare i pannelli SPI ("SPI rotation is not handled") |
+| Mappatura touch | **fissa nel build**: `swap=1, mirror_x=0, mirror_y=1` | il CST3530 riporta coordinate in *portrait* (x 0-240, y 0-320) e `esp_lcd_touch` applica i mirror **prima** dello swap → per specchiare la X mostrata serve `mirror_y` |
+| Touch regolabile a runtime | **rimosso** (3 specchi singoli) | un valore sbagliato lasciava il dispositivo senza tocco, senza modo di correggerlo |
+| Flip 180° | **una switch dedicata** in Impostazioni → Schermo | ruota pannello e touch insieme, quindi non può disallineare nulla |
+| Persistenza | **formato TLV** campo-per-campo | con il blob-struct ogni cambio di schema rischiava di azzerare le impostazioni (successo 3 volte!) |
+| Audio | toni sintetici + WAV **incorporati** nel firmware (24 kHz mono 16 bit) | la sveglia non deve dipendere da microSD o filesystem |
+| Volume | codec ES8311 a **0 dB** + ampiezza nel PCM | il volume del codec è logaritmico: a 75 valeva −13 dB, doppia attenuazione |
+| Sveglia ignorata | suona **60 s**, ripete **una volta** dopo **300 s**, poi stop | evita di suonare all'infinito; entrambi configurabili |
+| Sveglie sovrapposte | la seconda **non suona** (occorrenza consumata e loggata) | policy confermata dal committente |
+| Sveglia "una tantum" | si disattiva **all'istante dello scatto** | un reboot durante l'allarme non la riarma |
+| Fascia notte | **per giorno della settimana**, default 22:00–08:00 | weekend configurabile a parte |
+| Spegnimento notte | toggle: di notte schermo spento (1 tocco = 10 s), di giorno sempre acceso | comportamento da comodino |
+| Font | **propri** (Montserrat wght 600) con Latin-1 + simboli | i font LVGL coprono solo ASCII 32-126: accenti e ° uscivano come quadratini |
+| Icone | font di sole icone da Font Awesome free | i simboli `LV_SYMBOL_*` non sono garantiti nei font built-in |
+| Gesti da colpo | microfono **abbandonato**, ora accelerometro (default off) | con la musica il microfono non distingue un colpo da un basso (misurato: 8 falsi in 90 s) |
+| Enclosure | parametrico in Python (`manifold3d`) | nessun CAD a mano, modificabile con numeri |
+
+---
+
+## 4. Trappole già pagate (leggere prima di modificare)
+
+1. **RAM interna**: era arrivata a **3 KB liberi** → `xTaskCreate` del task di rete
+   falliva in silenzio e **il Wi-Fi non partiva** (sintomo: "nessuna rete configurata",
+   scansione vuota). Ora i buffer audio stanno in PSRAM e gli stack sono contenuti.
+   Controlla `heapI` nell'heartbeat (attuale ~16 KB).
+2. **`bsp_get_init_status()`** è riempito **solo** da `bsp_init()`, che **non** usiamo
+   (init modulare in `rv_board_init`): i campi restano `ESP_ERR_INVALID_STATE`.
+   Non usarlo per decidere se una periferica è pronta: sonda direttamente.
+3. **`esp_lcd_touch`**: ordine di trasformazione = `mirror_x` → `mirror_y` → `swap`.
+   I mirror usano `x_max/y_max` **nativi** (240/320), non le dimensioni landscape.
+4. **LVGL**: i simboli (`LV_SYMBOL_*`) esistono solo nel font di default; se imposti
+   un font custom sui tasti della tastiera diventano quadratini.
+5. **`manifold3d`**: `^` e `&` NON sono intersezione. Usa
+   `Manifold.batch_boolean([a,b], OpType.Intersect)`.
+6. **Edit di massa sui .c**: i replace a base di regex hanno duplicato blocchi in
+   `rv_ui.c`/`rv_board.c` e rotto il build più volte. Usa **ancore corte e uniche**,
+   poi **compila subito**; se il file si rovina, `git checkout -- <file>` e rifai
+   l'edit con un'anchor più preciso.
+7. **Porta seriale**: non lasciare catture attive durante il flash (vedi sopra).
+8. **CST3530**: si è bloccato una volta (nessun punto riportato, risolto con un
+   riavvio). C'è un watchdog che pulsa EXIO0 dopo 5 letture fallite.
+9. **Sveglia 12 ore sbagliata**: se l'ora cambia (NTP), le occorrenze già calcolate
+   non valgono più. Il task riallinea se nota un salto > 120 s. Non rimuoverlo.
+10. **`CONFIG_RV_TOUCH_DEBUG`** (sonda che legge il touch dal driver) consuma le
+    letture I2C e **ruba i tocchi a LVGL**: attivarla solo per diagnosi.
+
+---
+
+## 5. Stato attuale
+
+| Fase | Stato |
+|---|---|
+| 0 Ricognizione hardware | ✅ `docs/HARDWARE.md` (pinout, connettori, rischi, BOM) |
+| 1 Scheletro + UI | ✅ validata su hardware (9 schermate, tema scuro, font propri) |
+| 2 Orologio + persistenza | ✅ RTC + SNTP + TZ, NVS TLV |
+| 3 Sveglie + audio | ✅ suonerie WAV/embed, rampa, snooze/stop, una tantum, self-test audio |
+| 4 Sensori + display adattivo | 🟡 SHTC3 ok, rampa e fascia notte per giorno ok, calibrazione temperatura a 2 punti; BH1750 e radar solo stub |
+| 5 Stabilizzazione | ⏳ soak test non fatto |
+
+Funziona oggi: orologio (RTC+NTP, offline ok), sveglie (multiple, ricorrenti/una
+tantum, suonerie, snooze, auto-retry), audio (toni + WAV, rampa, self-test acustico),
+luminosità giorno/notte con rampa e spegnimento notturno, gesti touch (1/2 tocchi),
+Wi-Fi/NTP, watchdog touch, heartbeat diagnostico ogni 60 s.
+
+Pendenze note:
+
+- **gesti da colpo disattivati** (soglia 0): con la board appesa al cavo non c'è
+  accoppiamento meccanico. Da riattivare con l'enclosure montata (Kconfig/settings).
+- **BH1750** non installato: per la luminosità automatica serve il modulo su J5.
+- **LD2410C** non implementato (stub, richiede spostare la console su USB-JTAG).
+- **Enclosure**: manca il **diametro reale dello speaker** per chiudere la camera;
+  microfono a 1 mm dal bordo già modellato. Dima di prova inclusa.
+- **Tarature utente** (luminosità, volume, correzione temperatura) vanno reinserite
+  dopo gli ultimi reset delle impostazioni.
+
+---
+
+## 6. Prossimi passi suggeriti
+
+1. Stampare `enclosure/enclosure_fit_plate.stl` e verificare finestra/fori; poi
+   correggere i 2 parametri mancanti e stampare i pezzi definitivi.
+2. Soak test 24-48 h: heartbeat (`hb ... heapT/heapI`), sveglie, blackout, cambio ora.
+3. Riattivare i gesti da colpo con l'enclosure e tarare la soglia in g.
+4. BH1750: attivare `CONFIG_RV_ENABLE_BH1750` e verificare la rampa automatica.
+5. Rifiniture UI: schermata sveglia attiva (era "non bellissima"), eventuale
+   indicatore di volume/snooze in modifica.
+
+---
+
+## 7. Credenziali e segreti
+
+Le credenziali Wi-Fi **non** sono nel repo: `sdkconfig` è git-ignored e il
+provisioning usa `CONFIG_RV_PROVISION_SSID/PASS` (salvati poi in NVS).
+Non committare `sdkconfig`, `.backups/`, né dump di NVS.

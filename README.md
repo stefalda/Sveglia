@@ -62,6 +62,11 @@ Test della logica pura (senza hardware):
 make -C test_host run
 ```
 
+## Riprendere il lavoro
+
+`AGENTS.md` è il punto di partenza: stato reale, decisioni con il perché, trappole
+già pagate (RAM interna, mappatura touch, formato impostazioni, font) e prossimi passi.
+
 ## Struttura
 
 ```

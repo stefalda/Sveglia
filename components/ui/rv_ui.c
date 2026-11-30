@@ -176,7 +176,7 @@ static lv_obj_t *make_icon_button(lv_obj_t *parent, const char *symbol, const lv
     return b;
 }
 
-/** Pulsante grande per la sveglia attiva: icona in alto, testo sotto. */
+/** Pulsante grande per la sveglia attiva: icona accanto al testo, centrati. */
 static lv_obj_t *make_ring_button(lv_obj_t *parent, const char *symbol, const char *text, uint32_t bg,
                                   lv_event_cb_t cb)
 {
@@ -187,18 +187,29 @@ static lv_obj_t *make_ring_button(lv_obj_t *parent, const char *symbol, const ch
     lv_obj_set_style_radius(b, 14, 0);
     lv_obj_set_style_shadow_width(b, 0, 0);
     lv_obj_set_style_border_width(b, 0, 0);
+    lv_obj_set_style_pad_all(b, 0, 0);
 
-    lv_obj_t *icon = lv_label_create(b);
+    /* riga flex: icona + testo, centrati insieme senza offset manuali */
+    lv_obj_t *row = lv_obj_create(b);
+    lv_obj_set_size(row, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(row, 0, 0);
+    lv_obj_set_style_pad_all(row, 0, 0);
+    lv_obj_set_style_pad_column(row, 8, 0);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    lv_obj_t *icon = lv_label_create(row);
     lv_label_set_text(icon, symbol);
     lv_obj_set_style_text_font(icon, &rv_icons_28, 0);
     lv_obj_set_style_text_color(icon, lv_color_hex(COL_TEXT), 0);
-    lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 8);
 
-    lv_obj_t *l = lv_label_create(b);
+    lv_obj_t *l = lv_label_create(row);
     lv_label_set_text(l, text);
-    lv_obj_set_style_text_font(l, &rv_font_16, 0);
+    lv_obj_set_style_text_font(l, &rv_font_20, 0);
     lv_obj_set_style_text_color(l, lv_color_hex(COL_TEXT), 0);
-    lv_obj_align(l, LV_ALIGN_BOTTOM_MID, 0, -10);
 
     if (cb) lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
     return b;
@@ -1255,7 +1266,12 @@ static void wifi_scan_task(void *arg)
 {
     (void)arg;
     rv_net_ap_t aps[RV_NET_SCAN_MAX];
-    const int n = rv_net_scan(aps, RV_NET_SCAN_MAX);
+    int n = rv_net_scan(aps, RV_NET_SCAN_MAX);
+    if (n == 0) {
+        /* il driver a volte risponde 0 mentre si sta assestando: un ritento */
+        vTaskDelay(pdMS_TO_TICKS(600));
+        n = rv_net_scan(aps, RV_NET_SCAN_MAX);
+    }
     if (n < 0) {
         ESP_LOGW(TAG, "scansione non riuscita");
         if (bsp_display_lock(1000)) {
@@ -1270,15 +1286,41 @@ static void wifi_scan_task(void *arg)
         ESP_LOGI(TAG, "  \"%s\" ch=%u rssi=%d auth=%u", aps[i].ssid, aps[i].channel, aps[i].rssi, aps[i].authmode);
     }
 
+    /* La mesh espone lo stesso SSID su più nodi/bande: si tiene UNA voce per SSID
+     * con il segnale più forte, ordinata per RSSI decrescente. */
+    s_scan_count = 0;
+    for (int i = 0; i < n; i++) {
+        int found = -1;
+        for (int k = 0; k < s_scan_count; k++) {
+            if (strcmp(s_scan_result[k].ssid, aps[i].ssid) == 0) {
+                found = k;
+                break;
+            }
+        }
+        if (found >= 0) {
+            if (aps[i].rssi > s_scan_result[found].rssi) s_scan_result[found] = aps[i];
+        } else if (s_scan_count < RV_NET_SCAN_MAX) {
+            s_scan_result[s_scan_count++] = aps[i];
+        }
+    }
+    for (int i = 1; i < s_scan_count; i++) { /* insertion sort per RSSI */
+        rv_net_ap_t key = s_scan_result[i];
+        int j = i - 1;
+        while (j >= 0 && s_scan_result[j].rssi < key.rssi) {
+            s_scan_result[j + 1] = s_scan_result[j];
+            j--;
+        }
+        s_scan_result[j + 1] = key;
+    }
+    ESP_LOGI(TAG, "reti uniche: %d", s_scan_count);
+
     if (bsp_display_lock(2000)) {
-        s_scan_count = (n > 0) ? n : 0;
-        if (n > 0) memcpy(s_scan_result, aps, sizeof(rv_net_ap_t) * (size_t)n);
         rebuild_wifi_list();
-        if (n <= 0) {
+        if (s_scan_count <= 0) {
             lv_label_set_text(s_lbl_wifi_status, rv_str.no_networks);
         } else {
             char msg[32];
-            snprintf(msg, sizeof(msg), "%d %s", n, rv_str.networks_found);
+            snprintf(msg, sizeof(msg), "%d %s", s_scan_count, rv_str.networks_found);
             lv_label_set_text(s_lbl_wifi_status, msg);
             load_screen(s_scr_wifilist);
         }
@@ -1679,9 +1721,10 @@ static void build_ring(void)
 
     lv_obj_t *snooze = make_ring_button(s_scr_ring, LV_SYMBOL_REFRESH, rv_str.snooze, COL_PANEL_HI, on_ring_snooze);
     lv_obj_align(snooze, LV_ALIGN_BOTTOM_LEFT, 14, -12);
-    s_lbl_ring_snooze = lv_obj_get_child(snooze, 1); /* la seconda label è il testo */
+    s_lbl_ring_snooze = lv_obj_get_child(lv_obj_get_child(snooze, 0), 1); /* row -> label testo */
 
-    lv_obj_t *stop = make_ring_button(s_scr_ring, RV_SYMBOL_NO_WIFI, rv_str.stop, COL_ALARM, on_ring_stop);
+    /* altoparlante barrato = "ferma l'audio" (glifo 0xF026 presente nel font icone) */
+    lv_obj_t *stop = make_ring_button(s_scr_ring, LV_SYMBOL_MUTE, rv_str.stop, COL_ALARM, on_ring_stop);
     lv_obj_align(stop, LV_ALIGN_BOTTOM_RIGHT, -14, -12);
 }
 

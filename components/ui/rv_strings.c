@@ -71,6 +71,7 @@ const rv_strings_t rv_str = {
     .knock_thr = "Soglia colpi (gesti)",
     .off = "off",
     .tone = "Suoneria",
+    .save_failed = "Salvataggio non riuscito",
     .brightness_day = "Luminosità giorno",
     .brightness_day_short = "Lum. giorno",
     .brightness_night_short = "Lum. notte",

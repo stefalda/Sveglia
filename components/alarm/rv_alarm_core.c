@@ -13,7 +13,9 @@ bool rv_alarm_cfg_valid(const rv_alarm_cfg_t *a)
     if (a->weekday_mask & 0x80) return false;
     if (a->volume > 100) return false;
     if (a->snooze_minutes < 1 || a->snooze_minutes > 30) return false;
-    if (a->tone_id > 3) return false;
+    /* il numero di suonerie dipende dagli asset: qui solo un limite di sicurezza,
+     * l'audio ricade sul bip se l'id non esiste */
+    if (a->tone_id > 15) return false;
     return true;
 }
 

@@ -77,6 +77,7 @@ typedef struct {
     const char *knock_thr;
     const char *off;
     const char *tone;
+    const char *save_failed;
     const char *brightness_day;
     const char *brightness_day_short;
     const char *brightness_night_short;

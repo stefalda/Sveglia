@@ -669,6 +669,7 @@ static void open_edit(uint32_t id)
     else lv_obj_remove_state(s_sw_enabled, LV_STATE_CHECKED);
 
     lv_label_set_text(s_lbl_edit_title, s_edit_cfg.id ? rv_str.edit_alarm : rv_str.new_alarm);
+    lv_obj_set_style_text_color(s_lbl_edit_title, lv_color_hex(COL_TEXT), 0);
 
     for (int i = 0; i < RV_ALARM_DAYS; i++) {
         bool on = (s_day_mask >> i) & 1;
@@ -712,7 +713,13 @@ static void on_edit_save(lv_event_t *e)
 
     uint32_t id = 0;
     esp_err_t err = rv_alarm_upsert(&cfg, &id);
-    if (err != ESP_OK) ESP_LOGW(TAG, "salvataggio sveglia: %s", esp_err_to_name(err));
+    if (err != ESP_OK) {
+        /* non nascondere l'errore: si resta nella schermata con il messaggio */
+        ESP_LOGE(TAG, "salvataggio sveglia fallito: %s", esp_err_to_name(err));
+        lv_label_set_text(s_lbl_edit_title, rv_str.save_failed);
+        lv_obj_set_style_text_color(s_lbl_edit_title, lv_color_hex(COL_ALARM), 0);
+        return;
+    }
     stop_preview();
     show_alarms();
 }

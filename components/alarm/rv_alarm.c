@@ -21,6 +21,11 @@ static const char *TAG = "rv_alarm";
  * i record di una versione precedente vengono scartati. */
 #define RV_ALARM_SCHEMA 2
 
+/* Un'occorrenza si suona solo se siamo vicini all'orario previsto. Se l'ora ha
+ * fatto un salto (NTP che corregge, abilitazione con ora gia' passata, ora legale)
+ * l'occorrenza risulterebbe "scaduta": si rischedula invece di suonare in ritardo. */
+#define STALE_OCCURRENCE_S 120
+
 /* Tempi di "nessuno interagisce" dalle impostazioni (default 60 s / 300 s):
  * suona, poi riprova UNA volta e infine si ferma. */
 
@@ -120,6 +125,12 @@ static void load_all(void)
     nvs_close(h);
     s_count = loaded;
     ESP_LOGI(TAG, "%d sveglie caricate", s_count);
+    for (int i = 0; i < s_count; i++) {
+        const rv_alarm_cfg_t *c = &s_slots[i].cfg;
+        ESP_LOGI(TAG, "  #%u %02u:%02u mask=0x%02x %s tone=%u vol=%u snooze=%u", (unsigned)c->id, c->hour,
+                 c->minute, c->weekday_mask, c->enabled ? "on" : "off", c->tone_id, c->volume,
+                 c->snooze_minutes);
+    }
 }
 
 /* ---------------------------------------------------------------- scheduler */
@@ -222,6 +233,14 @@ static void alarm_task(void *arg)
                 if (slot->next == 0) continue;
             }
             if (now < slot->next) continue;
+
+            if ((now - slot->next) > STALE_OCCURRENCE_S) {
+                /* occorrenza scaduta: si rischedula senza suonare */
+                ESP_LOGW(TAG, "sveglia %u: occorrenza scaduta di %ld s, rischedulata (non suona)",
+                         (unsigned)slot->cfg.id, (long)(now - slot->next));
+                slot->next = rv_alarm_next_occurrence(&slot->cfg, now);
+                continue;
+            }
 
             bool is_current = s_ringing && s_ring_id == slot->cfg.id;
             if (!s_ringing && !s_snoozed) {

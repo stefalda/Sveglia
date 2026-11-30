@@ -446,24 +446,22 @@ static void build_home(void)
 
     s_lbl_time = make_label_auto(stack, &rv_font_64, COL_TEXT, "--:--");
     s_lbl_date = make_label_auto(stack, &rv_font_16, COL_DIM, "");
-    s_lbl_env = make_label_auto(stack, &rv_font_20, COL_TEXT, "--");
+    /* riga ambiente: interna + separatore + esterna (icona e valore) */
+    lv_obj_t *envrow = lv_obj_create(stack);
+    lv_obj_set_size(envrow, 300, 26);
+    lv_obj_set_style_bg_opa(envrow, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(envrow, 0, 0);
+    lv_obj_set_style_pad_all(envrow, 0, 0);
+    lv_obj_set_style_pad_column(envrow, 8, 0);
+    lv_obj_remove_flag(envrow, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_flex_flow(envrow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(envrow, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_add_event_cb(envrow, on_home_weather, LV_EVENT_CLICKED, NULL);
 
-    /* meteo esterno: icona + temperatura, toccabile per aprire la schermata */
-    lv_obj_t *wx = lv_obj_create(s_scr_home);
-    lv_obj_set_size(wx, 120, 26);
-    lv_obj_align(wx, LV_ALIGN_CENTER, 0, 46);
-    lv_obj_set_style_bg_opa(wx, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(wx, 0, 0);
-    lv_obj_set_style_pad_all(wx, 0, 0);
-    lv_obj_set_style_pad_column(wx, 8, 0);
-    lv_obj_remove_flag(wx, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_flex_flow(wx, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(wx, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_add_event_cb(wx, on_home_weather, LV_EVENT_CLICKED, NULL);
-
-    s_ico_wx = make_label_auto(wx, &rv_icons_20, COL_DIM, "");
-    s_lbl_wx = make_label_auto(wx, &rv_font_20, COL_DIM, "");
-    lv_obj_add_flag(wx, LV_OBJ_FLAG_HIDDEN); /* mostrata solo con un dato valido */
+    s_lbl_env = make_label_auto(envrow, &rv_font_20, COL_TEXT, "--");
+    make_label_auto(envrow, &rv_font_20, COL_DIM, "·");
+    s_ico_wx = make_label_auto(envrow, &rv_icons_20, COL_DIM, "");
+    s_lbl_wx = make_label_auto(envrow, &rv_font_20, COL_DIM, "");
 
     /* riga sveglia: campanella + orario, presente solo se c'è una sveglia attiva */
     lv_obj_t *row = lv_obj_create(stack);
@@ -1898,15 +1896,17 @@ static void update_home(void)
     }
     lv_label_set_text(s_lbl_env, buf);
 
-    /* meteo esterno (nascosto se non c'è un dato) */
+    /* meteo esterno sulla stessa riga (nascosto se non c'è un dato) */
     rv_weather_t wx;
-    if (rv_weather_get(&wx) && lv_obj_get_parent(s_ico_wx)) {
-        lv_obj_clear_flag(lv_obj_get_parent(s_ico_wx), LV_OBJ_FLAG_HIDDEN);
+    if (rv_weather_get(&wx)) {
+        lv_obj_remove_flag(s_ico_wx, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(s_lbl_wx, LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(s_ico_wx, rv_weather_code_symbol(wx.code));
         snprintf(buf, sizeof(buf), "%.0f°", (double)wx.temp_c);
         lv_label_set_text(s_lbl_wx, buf);
-    } else if (lv_obj_get_parent(s_ico_wx)) {
-        lv_obj_add_flag(lv_obj_get_parent(s_ico_wx), LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(s_ico_wx, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_lbl_wx, LV_OBJ_FLAG_HIDDEN);
     }
 
     /* sveglia: riga con icona + orario solo se ce n'è una attiva */

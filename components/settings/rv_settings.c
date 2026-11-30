@@ -240,7 +240,7 @@ static void settings_defaults(rv_settings_t *s)
     s->vol_max = 100;
     s->ramp_s = 20;
     s->weather_enabled = true;
-    s->weather_city = 0; /* Roma */
+    s->weather_city = 2; /* Torino */
     s->weather_refresh_min = 30;
     s->touch_flags = (uint8_t)(RV_DEF_SWAP | RV_DEF_MX | RV_DEF_MY);
 }

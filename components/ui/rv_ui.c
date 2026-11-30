@@ -429,9 +429,13 @@ static void build_home(void)
     style_screen(s_scr_home);
     lv_obj_add_flag(s_scr_home, LV_OBJ_FLAG_CLICKABLE);
 
-    /* temperatura esterna in alto a destra, sotto le icone di stato */
+    /* meteo esterno in alto a destra: icona della condizione + temperatura.
+     * Due label allineate con align_to (niente flex: il flex in home mandava
+     * LVGL in loop di layout). */
     s_lbl_wx = make_label(s_scr_home, &rv_font_16, COL_DIM, LV_ALIGN_TOP_RIGHT, -12, 30, "");
+    s_ico_wx = make_label(s_scr_home, &rv_icons_16, COL_ACCENT, LV_ALIGN_TOP_RIGHT, -44, 29, "");
     lv_obj_add_flag(s_lbl_wx, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_ico_wx, LV_OBJ_FLAG_HIDDEN);
 
     /* icona Wi-Fi in alto a sinistra, NTP in alto a destra (piccole) */
     s_ico_wifi = make_label(s_scr_home, &rv_icons_16, COL_DIM, LV_ALIGN_TOP_LEFT, 12, 8, RV_SYMBOL_NO_WIFI);
@@ -1946,12 +1950,17 @@ static void update_home(void)
     /* meteo esterno: "est 9°" in alto a destra + pulsante disponibile */
     rv_weather_t wx;
     const bool wx_ok = rv_weather_get(&wx);
-    if (wx_ok && s_lbl_wx) {
-        snprintf(buf, sizeof(buf), "est %.0f°", (double)wx.temp_c);
+    if (wx_ok && s_lbl_wx && s_ico_wx) {
+        snprintf(buf, sizeof(buf), "%.0f°", (double)wx.temp_c);
         lv_label_set_text(s_lbl_wx, buf);
+        lv_label_set_text(s_ico_wx, rv_weather_code_symbol(wx.code));
         lv_obj_remove_flag(s_lbl_wx, LV_OBJ_FLAG_HIDDEN);
-    } else if (s_lbl_wx) {
+        lv_obj_remove_flag(s_ico_wx, LV_OBJ_FLAG_HIDDEN);
+        /* l'icona sta a sinistra del valore, a 6 px */
+        lv_obj_align_to(s_ico_wx, s_lbl_wx, LV_ALIGN_OUT_LEFT_MID, -6, 0);
+    } else if (s_lbl_wx && s_ico_wx) {
         lv_obj_add_flag(s_lbl_wx, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_ico_wx, LV_OBJ_FLAG_HIDDEN);
     }
     if (s_btn_weather && !wx_ok) lv_obj_add_flag(s_btn_weather, LV_OBJ_FLAG_HIDDEN);
 

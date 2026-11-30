@@ -48,5 +48,9 @@ void rv_weather_refresh_now(void);
 /** Testo breve della condizione per un codice WMO (per la UI). */
 const char *rv_weather_code_text(int code);
 
+/** Colore suggerito per l'icona (0xRRGGBB) in base al codice WMO: sole giallo,
+ *  pioggia azzurra, neve biancastra, nuvole grigie. */
+uint32_t rv_weather_code_color(int code);
+
 /** Simbolo icona (codepoint) per un codice WMO. */
 const char *rv_weather_code_symbol(int code);

@@ -100,6 +100,18 @@ const char *rv_weather_code_text(int code)
 #define ICON_BOLT "\xEF\x83\xA7"       /* 0xF0E7 */
 #define ICON_FOG "\xEF\x9C\xAE"        /* 0xF72E */
 
+uint32_t rv_weather_code_color(int code)
+{
+    if (code == 0) return 0xFFC94A;                   /* sereno: giallo */
+    if (code <= 2) return 0xFFD98A;                   /* poco nuvoloso: giallo chiaro */
+    if (code == 3) return 0xB0BEC5;                   /* coperto: grigio */
+    if (code == 45 || code == 48) return 0xCFD8DC;    /* nebbia: grigio chiaro */
+    if (code >= 51 && code <= 67) return 0x64B5F6;    /* pioggia: azzurro */
+    if (code >= 71 && code <= 86) return 0xE1F5FE;    /* neve: bianco azzurro */
+    if (code >= 95) return 0xFFCA28;                  /* temporale: giallo */
+    return 0xB0BEC5;
+}
+
 const char *rv_weather_code_symbol(int code)
 {
     if (code == 0) return ICON_SUN;

@@ -1242,6 +1242,7 @@ static void update_weather_screen(void)
         snprintf(buf, sizeof(buf), "%s%02d:%02d", rv_str.wx_updated, tm_up.tm_hour, tm_up.tm_min);
         lv_label_set_text(s_wx_updated, buf);
         lv_label_set_text(s_wx_icon, rv_weather_code_symbol(wx.code));
+        lv_obj_set_style_text_color(s_wx_icon, lv_color_hex(rv_weather_code_color(wx.code)), 0);
 
         /* prossimi giorni: i+1 nell'array, nome del giorno dalla data locale */
         struct tm tm_now;
@@ -1256,6 +1257,7 @@ static void update_weather_screen(void)
                 continue;
             }
             lv_label_set_text(s_wx_fc_ico[i], rv_weather_code_symbol(wx.day[d].code));
+            lv_obj_set_style_text_color(s_wx_fc_ico[i], lv_color_hex(rv_weather_code_color(wx.day[d].code)), 0);
             lv_label_set_text(s_wx_fc_day[i], s_dow_it[(tm_now.tm_wday + d) % 7]);
             snprintf(buf, sizeof(buf), "%.0f°/%.0f°", (double)wx.day[d].tmin_c, (double)wx.day[d].tmax_c);
             lv_label_set_text(s_wx_fc_t[i], buf);
@@ -1989,6 +1991,7 @@ static void update_home(void)
         snprintf(buf, sizeof(buf), "%.0f°/%.0f°", (double)wx.tmin_c, (double)wx.tmax_c);
         lv_label_set_text(s_lbl_wxmin, buf);
         lv_label_set_text(s_ico_wx, rv_weather_code_symbol(wx.code));
+        lv_obj_set_style_text_color(s_ico_wx, lv_color_hex(rv_weather_code_color(wx.code)), 0);
         lv_obj_align_to(s_ico_wx, s_lbl_wx, LV_ALIGN_OUT_LEFT_MID, -5, 0);
         lv_obj_remove_flag(s_wx_box, LV_OBJ_FLAG_HIDDEN);
     } else if (s_wx_box) {

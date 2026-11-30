@@ -146,6 +146,17 @@ incrociato con lo schematico.
 - Pulsante di accensione/spegnimento (U2, `PWR_EN`), LED rosso di stato alimentazione.
 - ADC batteria interno al CH32V003: `V = raw * 3.3 / 1023 * 3` (partitore 200k/100k). **Non** è una percentuale.
 
+**LED onboard (verificati sullo schematico, NON pilotabili da software):**
+
+| LED | Collegamento | Comportamento |
+|---|---|---|
+| LED2 rosso | 3V3 → R72 2 kΩ → LED → GND | **sempre acceso** quando la board è alimentata (~0,65 mA) |
+| LED1 verde | VBAT → R1 27 kΩ → LED → STAT (pin 9 ETA6098) | acceso **solo durante la carica** della Li-ion; senza batteria resta spento |
+
+Nessuno dei due è su un GPIO o dietro un transistor: per spegnerli serve dissaldare
+R72 (rosso) e R1 (verde), oppure coprirli (l'enclosure stampato li nasconde; se
+traspare luce, aggiungere una tasca cieca nel punto del LED).
+
 **Consumo:** da misurare. Stima prudente per alimentatore: 5 V / **2 A** (display + backlight al massimo +
 audio a volume alto + radar). Il radar LD2410C assorbe ~70 mA di picco.
 

@@ -433,20 +433,6 @@ static void build_home(void)
     /* meteo esterno in alto a destra: icona della condizione + temperatura.
      * Due label allineate con align_to (niente flex: il flex in home mandava
      * LVGL in loop di layout). */
-    s_wx_box = lv_obj_create(s_scr_home);
-    lv_obj_set_size(s_wx_box, 118, 44);
-    lv_obj_align(s_wx_box, LV_ALIGN_TOP_RIGHT, -12, 24);
-    lv_obj_set_style_bg_opa(s_wx_box, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(s_wx_box, 0, 0);
-    lv_obj_set_style_pad_all(s_wx_box, 0, 0);
-    lv_obj_remove_flag(s_wx_box, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(s_wx_box, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(s_wx_box, on_home_weather, LV_EVENT_CLICKED, NULL);
-    s_lbl_wx = make_label(s_wx_box, &rv_font_16, COL_TEXT, LV_ALIGN_TOP_RIGHT, -2, 0, "");
-    s_ico_wx = make_label(s_wx_box, &rv_icons_16, COL_ACCENT, LV_ALIGN_TOP_RIGHT, -46, -1, "");
-    s_lbl_wxmin = make_label(s_wx_box, &rv_font_16, COL_DIM, LV_ALIGN_TOP_RIGHT, -2, 22, "");
-    lv_obj_add_flag(s_wx_box, LV_OBJ_FLAG_HIDDEN);
-
     /* icona Wi-Fi in alto a sinistra, NTP in alto a destra (piccole) */
     s_ico_wifi = make_label(s_scr_home, &rv_icons_16, COL_DIM, LV_ALIGN_TOP_LEFT, 12, 8, RV_SYMBOL_NO_WIFI);
     s_ico_ntp = make_label(s_scr_home, &rv_icons_16, COL_DIM, LV_ALIGN_TOP_RIGHT, -12, 8, LV_SYMBOL_REFRESH);
@@ -455,7 +441,7 @@ static void build_home(void)
      * Con il layout flex l'intero blocco si ricentra quando una riga è nascosta. */
     lv_obj_t *stack = lv_obj_create(s_scr_home);
     lv_obj_set_size(stack, 320, LV_SIZE_CONTENT);
-    lv_obj_align(stack, LV_ALIGN_CENTER, 0, -14);
+    lv_obj_align(stack, LV_ALIGN_CENTER, 0, -26); /* spazio al meteo in basso */
     lv_obj_set_style_bg_opa(stack, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(stack, 0, 0);
     lv_obj_set_style_pad_all(stack, 0, 0);
@@ -490,6 +476,22 @@ static void build_home(void)
     lv_obj_align(s_btn_alarms, LV_ALIGN_BOTTOM_LEFT, 16, -8);
     s_btn_settings = make_icon_button(s_scr_home, RV_SYMBOL_GEAR, &rv_icons_28, 54, COL_PANEL_HI, on_home_settings);
     lv_obj_align(s_btn_settings, LV_ALIGN_BOTTOM_RIGHT, -16, -8);
+    /* meteo in basso al centro (dove stava il pulsante nuvola): icona grande +
+     * temperatura + min/max, sempre visibile e toccabile per aprire la pagina */
+    s_wx_box = lv_obj_create(s_scr_home);
+    lv_obj_set_size(s_wx_box, 132, 58);
+    lv_obj_align(s_wx_box, LV_ALIGN_BOTTOM_MID, 0, -6);
+    lv_obj_set_style_bg_opa(s_wx_box, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_wx_box, 0, 0);
+    lv_obj_set_style_pad_all(s_wx_box, 0, 0);
+    lv_obj_remove_flag(s_wx_box, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_wx_box, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_wx_box, on_home_weather, LV_EVENT_CLICKED, NULL);
+    s_lbl_wx = make_label(s_wx_box, &rv_font_28, COL_TEXT, LV_ALIGN_TOP_MID, 10, -2, "");
+    s_ico_wx = make_label(s_wx_box, &rv_icons_28, COL_ACCENT, LV_ALIGN_TOP_MID, 10, 2, "");
+    s_lbl_wxmin = make_label(s_wx_box, &rv_font_16, COL_DIM, LV_ALIGN_TOP_MID, 0, 34, "");
+    lv_obj_add_flag(s_wx_box, LV_OBJ_FLAG_HIDDEN);
+
     home_buttons_show(false);
 
     lv_obj_add_event_cb(s_scr_home, on_home_tap, LV_EVENT_CLICKED, NULL);
@@ -1987,7 +1989,7 @@ static void update_home(void)
         snprintf(buf, sizeof(buf), "%.0f°/%.0f°", (double)wx.tmin_c, (double)wx.tmax_c);
         lv_label_set_text(s_lbl_wxmin, buf);
         lv_label_set_text(s_ico_wx, rv_weather_code_symbol(wx.code));
-        lv_obj_align_to(s_ico_wx, s_lbl_wx, LV_ALIGN_OUT_LEFT_MID, -6, 0);
+        lv_obj_align_to(s_ico_wx, s_lbl_wx, LV_ALIGN_OUT_LEFT_MID, -5, 0);
         lv_obj_remove_flag(s_wx_box, LV_OBJ_FLAG_HIDDEN);
     } else if (s_wx_box) {
         lv_obj_add_flag(s_wx_box, LV_OBJ_FLAG_HIDDEN);

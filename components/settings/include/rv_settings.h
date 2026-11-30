@@ -85,6 +85,11 @@ typedef struct {
     uint8_t vol_max;    /* 10..100 */
     uint8_t ramp_s;     /* 0..60 secondi */
 
+    /* Meteo (Open-Meteo, nessuna API key): città da una tabella di preset. */
+    bool weather_enabled;
+    uint8_t weather_city;      /* indice nella tabella delle città */
+    uint16_t weather_refresh_min; /* 15..180 */
+
     /* Mappatura del touch (bit0 swap_xy, bit1 mirror_x, bit2 mirror_y).
      * Regolabile dalla schermata "Touch" senza riflashare. */
     uint8_t touch_flags;

@@ -23,6 +23,7 @@
 #include "rv_net.h"
 #include "rv_sensors.h"
 #include "rv_settings.h"
+#include "rv_weather.h"
 #include "rv_strings.h"
 #include "sdkconfig.h"
 
@@ -61,6 +62,8 @@ static lv_obj_t *s_sw_flip, *s_lbl_flip_state;
 
 /* home */
 static lv_obj_t *s_lbl_time, *s_lbl_date, *s_lbl_env, *s_lbl_next, *s_lbl_bell_row;
+static lv_obj_t *s_ico_wx, *s_lbl_wx;
+static lv_obj_t *s_scr_weather, *s_wx_icon, *s_wx_temp, *s_wx_cond, *s_wx_minmax, *s_wx_updated, *s_wx_city;
 static lv_obj_t *s_ico_bell, *s_ico_wifi, *s_ico_ntp;
 static lv_obj_t *s_btn_alarms, *s_btn_settings;
 static uint32_t s_btn_shown_ms;
@@ -374,10 +377,19 @@ static void tap_poll_cb(lv_timer_t *t)
 
 /* ---------------------------------------------------------------- home */
 
+static void update_weather_screen(void);
+
 static void on_home_alarms(lv_event_t *e)
 {
     (void)e;
     show_alarms();
+}
+
+static void on_home_weather(lv_event_t *e)
+{
+    (void)e;
+    load_screen(s_scr_weather);
+    update_weather_screen();
 }
 
 static void on_home_settings(lv_event_t *e)
@@ -435,6 +447,23 @@ static void build_home(void)
     s_lbl_time = make_label_auto(stack, &rv_font_64, COL_TEXT, "--:--");
     s_lbl_date = make_label_auto(stack, &rv_font_16, COL_DIM, "");
     s_lbl_env = make_label_auto(stack, &rv_font_20, COL_TEXT, "--");
+
+    /* meteo esterno: icona + temperatura, toccabile per aprire la schermata */
+    lv_obj_t *wx = lv_obj_create(s_scr_home);
+    lv_obj_set_size(wx, 120, 26);
+    lv_obj_align(wx, LV_ALIGN_CENTER, 0, 46);
+    lv_obj_set_style_bg_opa(wx, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(wx, 0, 0);
+    lv_obj_set_style_pad_all(wx, 0, 0);
+    lv_obj_set_style_pad_column(wx, 8, 0);
+    lv_obj_remove_flag(wx, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_flex_flow(wx, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(wx, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_add_event_cb(wx, on_home_weather, LV_EVENT_CLICKED, NULL);
+
+    s_ico_wx = make_label_auto(wx, &rv_icons_20, COL_DIM, "");
+    s_lbl_wx = make_label_auto(wx, &rv_font_20, COL_DIM, "");
+    lv_obj_add_flag(wx, LV_OBJ_FLAG_HIDDEN); /* mostrata solo con un dato valido */
 
     /* riga sveglia: campanella + orario, presente solo se c'è una sveglia attiva */
     lv_obj_t *row = lv_obj_create(stack);
@@ -1175,6 +1204,107 @@ static void build_settings(void)
     lv_obj_align(b_info, LV_ALIGN_TOP_RIGHT, -12, 208);
 }
 
+/* ---------------------------------------------------------------- meteo */
+
+static void update_weather_screen(void)
+{
+    rv_weather_t wx;
+    const bool ok = rv_weather_get(&wx);
+    char buf[80];
+
+    if (!ok) {
+        lv_label_set_text(s_wx_temp, "--");
+        lv_label_set_text(s_wx_cond, rv_str.wx_none);
+        lv_label_set_text(s_wx_minmax, "");
+        lv_label_set_text(s_wx_updated, "");
+    } else {
+        snprintf(buf, sizeof(buf), "%.0f°C", (double)wx.temp_c);
+        lv_label_set_text(s_wx_temp, buf);
+        lv_label_set_text(s_wx_cond, rv_weather_code_text(wx.code));
+        snprintf(buf, sizeof(buf), "min %.0f°  max %.0f°", (double)wx.tmin_c, (double)wx.tmax_c);
+        lv_label_set_text(s_wx_minmax, buf);
+        struct tm tm_up;
+        const time_t t = wx.updated;
+        localtime_r(&t, &tm_up);
+        snprintf(buf, sizeof(buf), "%s %02d:%02d", rv_str.wx_updated, tm_up.tm_hour, tm_up.tm_min);
+        lv_label_set_text(s_wx_updated, buf);
+    }
+    snprintf(buf, sizeof(buf), "%s", rv_weather_city_name(rv_settings_ptr()->weather_city));
+    lv_label_set_text(s_wx_city, buf);
+    if (ok) lv_label_set_text(s_wx_icon, rv_weather_code_symbol(wx.code));
+}
+
+static void on_wx_city(lv_event_t *e)
+{
+    const int delta = (int)(intptr_t)lv_event_get_user_data(e);
+    rv_settings_t st;
+    rv_settings_get(&st);
+    int n = rv_weather_city_count();
+    if (n <= 0) return;
+    int v = (int)st.weather_city + delta;
+    if (v < 0) v = n - 1;
+    if (v >= n) v = 0;
+    st.weather_city = (uint8_t)v;
+    (void)rv_settings_save(&st);
+    update_weather_screen();
+    rv_weather_refresh_now();
+}
+
+static void on_wx_refresh(lv_event_t *e)
+{
+    (void)e;
+    rv_weather_refresh_now();
+    lv_label_set_text(s_wx_updated, rv_str.wx_updating);
+}
+
+static void on_weather_back(lv_event_t *e)
+{
+    (void)e;
+    load_screen(s_scr_home);
+}
+
+static void build_weather(void)
+{
+    s_scr_weather = lv_obj_create(NULL);
+    style_screen(s_scr_weather);
+
+    make_label(s_scr_weather, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 14, 2, rv_str.weather);
+    lv_obj_t *back = make_back_button(s_scr_weather, on_weather_back, 40, 30);
+    lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -12, 0);
+
+    /* icona + temperatura + condizione */
+    s_wx_icon = make_label(s_scr_weather, &rv_icons_28, COL_ACCENT, LV_ALIGN_TOP_LEFT, 20, 44, "");
+    s_wx_temp = make_label(s_scr_weather, &rv_font_64, COL_TEXT, LV_ALIGN_TOP_LEFT, 62, 22, "--");
+    s_wx_cond = make_label(s_scr_weather, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 66, 92, "");
+    s_wx_minmax = make_label(s_scr_weather, &rv_font_16, COL_DIM, LV_ALIGN_TOP_LEFT, 66, 120, "");
+    s_wx_updated = make_label(s_scr_weather, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 20, 154, "");
+
+    /* città: − nome + (scorre i preset, poi aggiorna) */
+    lv_obj_t *row = lv_obj_create(s_scr_weather);
+    lv_obj_set_size(row, 150, 30);
+    lv_obj_align(row, LV_ALIGN_TOP_LEFT, 14, 176);
+    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(row, 0, 0);
+    lv_obj_set_style_pad_all(row, 0, 0);
+    lv_obj_set_style_pad_column(row, 8, 0);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    lv_obj_t *minus = make_icon_button(row, LV_SYMBOL_MINUS, &rv_icons_20, 30, COL_PANEL_HI, NULL);
+    lv_obj_add_event_cb(minus, on_wx_city, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
+    s_wx_city = make_label_auto(row, &rv_font_16, COL_TEXT, "Roma");
+    lv_obj_set_width(s_wx_city, 70);
+    lv_obj_set_style_text_align(s_wx_city, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_t *plus = make_icon_button(row, LV_SYMBOL_PLUS, &rv_icons_20, 30, COL_PANEL_HI, NULL);
+    lv_obj_add_event_cb(plus, on_wx_city, LV_EVENT_CLICKED, (void *)(intptr_t)1);
+
+    lv_obj_t *refresh = make_button(s_scr_weather, rv_str.wx_refresh, 130, 34, COL_ACCENT, on_wx_refresh, NULL);
+    lv_obj_align(refresh, LV_ALIGN_BOTTOM_RIGHT, -14, -10);
+
+    update_weather_screen();
+}
+
 /* ---------------------------------------------------------------- info */
 
 static void on_info_back(lv_event_t *e)
@@ -1768,6 +1898,17 @@ static void update_home(void)
     }
     lv_label_set_text(s_lbl_env, buf);
 
+    /* meteo esterno (nascosto se non c'è un dato) */
+    rv_weather_t wx;
+    if (rv_weather_get(&wx) && lv_obj_get_parent(s_ico_wx)) {
+        lv_obj_clear_flag(lv_obj_get_parent(s_ico_wx), LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text(s_ico_wx, rv_weather_code_symbol(wx.code));
+        snprintf(buf, sizeof(buf), "%.0f°", (double)wx.temp_c);
+        lv_label_set_text(s_lbl_wx, buf);
+    } else if (lv_obj_get_parent(s_ico_wx)) {
+        lv_obj_add_flag(lv_obj_get_parent(s_ico_wx), LV_OBJ_FLAG_HIDDEN);
+    }
+
     /* sveglia: riga con icona + orario solo se ce n'è una attiva */
     rv_alarm_state_t as;
     rv_alarm_get_state(&as);
@@ -1887,6 +2028,7 @@ static void tick_cb(lv_timer_t *t)
     else if (active == s_scr_sensors) update_sensors_screen();
     else if (active == s_scr_audio) update_audio_screen();
     else if (active == s_scr_info) update_info_screen();
+    else if (active == s_scr_weather) update_weather_screen();
 
     /* i pulsanti-icona della home spariscono dopo 5 s o quando si cambia schermata */
     if (active == s_scr_home) {
@@ -1948,6 +2090,7 @@ esp_err_t rv_ui_init(void)
     build_wifi();
     build_wifilist();
     build_sensors();
+    build_weather();
     build_display();
     build_audio_test();
     build_info();

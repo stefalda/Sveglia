@@ -20,6 +20,7 @@
 #include "rv_sensors.h"
 #include "rv_settings.h"
 #include "rv_ui.h"
+#include "rv_weather.h"
 #include "sdkconfig.h"
 
 static const char *TAG = "app";
@@ -72,6 +73,9 @@ void app_main(void)
 
     /* 10. Rete e NTP: se manca, il dispositivo resta pienamente usabile. */
     if (rv_net_init() != ESP_OK) ESP_LOGW(TAG, "rete non inizializzata: modalità offline");
+
+    /* 11. Meteo: legge la cache, poi aggiorna quando c'è rete (Open-Meteo). */
+    if (rv_settings_ptr()->weather_enabled) (void)rv_weather_init();
 
     ESP_LOGI(TAG, "avvio completato");
 }

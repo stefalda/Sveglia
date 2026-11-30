@@ -366,7 +366,9 @@ lv_display_t *bsp_display_start_with_config(const bsp_display_cfg_t *cfg)
             .interface = ESP_LV_ADAPTER_PANEL_IF_OTHER,
             .rotation = landscape ? ESP_LV_ADAPTER_ROTATE_0 : cfg->rotation,
             .hor_res = hor_res, .ver_res = ver_res,
-            .buffer_height = 20, .use_psram = false,
+            /* PATCH LOCALE: i buffer di disegno in PSRAM liberano ~25 KB di RAM
+             * interna, che servono ai task e al TLS (meteo). */
+            .buffer_height = 20, .use_psram = true,
             .enable_ppa_accel = false, .require_double_buffer = true,
         },
         .tear_avoid_mode = cfg->tear_avoid_mode,

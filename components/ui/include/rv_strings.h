@@ -80,6 +80,11 @@ typedef struct {
     const char *tone;
     const char *save_failed;
     const char *max_volume;
+    const char *weather;
+    const char *wx_none;
+    const char *wx_updated;
+    const char *wx_updating;
+    const char *wx_refresh;
     const char *ramp_duration;
     const char *brightness_day;
     const char *brightness_day_short;

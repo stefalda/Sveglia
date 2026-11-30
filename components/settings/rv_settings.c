@@ -239,6 +239,9 @@ static void settings_defaults(rv_settings_t *s)
     s->screen_flip = false;
     s->vol_max = 100;
     s->ramp_s = 20;
+    s->weather_enabled = true;
+    s->weather_city = 0; /* Roma */
+    s->weather_refresh_min = 30;
     s->touch_flags = (uint8_t)(RV_DEF_SWAP | RV_DEF_MX | RV_DEF_MY);
 }
 
@@ -573,6 +576,9 @@ enum {
     F_SCREEN_FLIP,
     F_VOL_MAX,
     F_RAMP_S,
+    F_WX_EN,
+    F_WX_CITY,
+    F_WX_REFRESH,
 };
 
 static void tlv_put(uint8_t *buf, size_t cap, size_t *pos, uint8_t id, const void *data, uint8_t len)
@@ -612,6 +618,9 @@ static size_t settings_encode(const rv_settings_t *s, uint8_t *buf, size_t cap)
     tlv_put(buf, cap, &pos, F_SCREEN_FLIP, &s->screen_flip, 1);
     tlv_put(buf, cap, &pos, F_VOL_MAX, &s->vol_max, 1);
     tlv_put(buf, cap, &pos, F_RAMP_S, &s->ramp_s, 1);
+    tlv_put(buf, cap, &pos, F_WX_EN, &s->weather_enabled, 1);
+    tlv_put(buf, cap, &pos, F_WX_CITY, &s->weather_city, 1);
+    tlv_put(buf, cap, &pos, F_WX_REFRESH, &s->weather_refresh_min, sizeof(s->weather_refresh_min));
     return pos;
 }
 
@@ -698,6 +707,15 @@ static void settings_decode(rv_settings_t *s, const uint8_t *buf, size_t len)
             break;
         case F_RAMP_S:
             if (sz == 1) s->ramp_s = d[0];
+            break;
+        case F_WX_EN:
+            if (sz == 1) s->weather_enabled = d[0] != 0;
+            break;
+        case F_WX_CITY:
+            if (sz == 1) s->weather_city = d[0];
+            break;
+        case F_WX_REFRESH:
+            if (sz == sizeof(s->weather_refresh_min)) memcpy(&s->weather_refresh_min, d, sz);
             break;
         default:
             break; /* campo sconosciuto: ignorato */

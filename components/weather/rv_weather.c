@@ -8,8 +8,10 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "nvs.h"
+#include "rv_clock.h"
 #include "rv_net.h"
 #include "rv_settings.h"
 
@@ -213,6 +215,7 @@ static bool fetch(void)
         .crt_bundle_attach = esp_crt_bundle_attach,
         .timeout_ms = HTTP_TIMEOUT_MS,
         .buffer_size = 1024,
+        .addr_type = IPADDR_TYPE_V4, /* niente tentativi IPv6 inutili */
     };
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
     if (!client) return false;
@@ -260,6 +263,13 @@ static void weather_task(void *arg)
             vTaskDelay(pdMS_TO_TICKS(60000));
             continue;
         }
+        /* TLS verifica i certificati rispetto all'orologio: se l'ora non è
+         * attendibile (RTC 2000, NTP non ancora sincronizzato) la richiesta
+         * fallisce con ESP_ERR_HTTP_FETCH_HEADER. Si aspetta. */
+        if (!rv_clock_time_valid() || !rv_clock_ntp_synced()) {
+            vTaskDelay(pdMS_TO_TICKS(15000));
+            continue;
+        }
         (void)fetch();
         const uint16_t minutes = st->weather_refresh_min ? st->weather_refresh_min : 30;
         /* attende l'intervallo, ma si risveglia prima se qualcuno lo chiede */
@@ -274,6 +284,8 @@ esp_err_t rv_weather_init(void)
         if (!s_http_buf) return ESP_ERR_NO_MEM;
     }
     cache_load();
+    /* Stack in RAM INTERNA: il task fa TLS, e con la cache disabilitata
+     * (operazioni su flash) uno stack in PSRAM non sarebbe accessibile. */
     if (xTaskCreate(weather_task, "rv_weather", 5120, NULL, 3, &s_task) != pdPASS) return ESP_ERR_NO_MEM;
     ESP_LOGI(TAG, "%d città disponibili, refresh ogni %u min", CITY_COUNT,
              (unsigned)rv_settings_ptr()->weather_refresh_min);

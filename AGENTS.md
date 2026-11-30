@@ -110,7 +110,23 @@ enclosure/            STL generati + README con misure e assemblaggio
    riavvio). C'è un watchdog che pulsa EXIO0 dopo 5 letture fallite.
 9. **Sveglia 12 ore sbagliata**: se l'ora cambia (NTP), le occorrenze già calcolate
    non valgono più. Il task riallinea se nota un salto > 120 s. Non rimuoverlo.
-10. **`CONFIG_RV_TOUCH_DEBUG`** (sonda che legge il touch dal driver) consuma le
+10. **Memoria interna: le quattro regole** (costate mezza giornata):
+    - i **buffer di disegno LVGL devono stare in RAM interna** (`use_psram=false`):
+      il driver SPI fa DMA e con i buffer in PSRAM ogni disegno fallisce
+      (`ESP_ERR_NO_MEM` a raffica);
+    - `buffer_height` **non sotto 20**: a 12 l'adapter entra in loop nel task
+      `swdraw` e affama l'IDLE (watchdog ogni 5 s, UI congelata);
+    - **stack dei task che toccano Wi-Fi o flash NON in PSRAM**: con la cache
+      disabilitata la PSRAM non è accessibile (WDT hardware `TG1_WDT_HPSYS`).
+      Possono stare in PSRAM solo i task "semplici" (brightness, clock, alarm,
+      touch_wd, knock); net/sntp/weather restano in RAM interna;
+    - `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y` serve (il TLS non ci sta altrimenti) ma
+      **esp-aes chiede un buffer DMA interno**: si libera passando a **un solo**
+      buffer di disegno (`require_double_buffer=false`) → +12,8 KB.
+    Valori attuali: heapI ≈ 21 KB con tutto attivo.
+11. **Meteo/TLS**: la richiesta va fatta **dopo** la sync NTP (TLS valida i
+    certificati rispetto all'orologio) e con `addr_type = IPADDR_TYPE_V4`.
+12. **`CONFIG_RV_TOUCH_DEBUG`** (sonda che legge il touch dal driver) consuma le
     letture I2C e **ruba i tocchi a LVGL**: attivarla solo per diagnosi.
 
 ---

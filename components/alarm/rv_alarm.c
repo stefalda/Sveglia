@@ -2,9 +2,11 @@
 
 #include <string.h>
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "nvs.h"
 #include "rv_audio.h"
@@ -280,7 +282,7 @@ esp_err_t rv_alarm_init(void)
     recalc_locked(rv_clock_now());
     xSemaphoreGive(s_lock);
 
-    if (xTaskCreate(alarm_task, "rv_alarm", 3072, NULL, 5, NULL) != pdPASS) return ESP_ERR_NO_MEM;
+    if (xTaskCreateWithCaps(alarm_task, "rv_alarm", 3072, NULL, 5, NULL, MALLOC_CAP_SPIRAM) != pdPASS) return ESP_ERR_NO_MEM;
     return ESP_OK;
 }
 

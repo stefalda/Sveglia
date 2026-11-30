@@ -5,8 +5,10 @@
 #include <sys/time.h>
 
 #include "bsp/esp-bsp.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "rv_settings.h"
 
@@ -169,7 +171,7 @@ esp_err_t rv_clock_init(void)
         ESP_LOGW(TAG, "RTC non disponibile/valido (%s): attendo NTP", esp_err_to_name(err));
     }
 
-    if (xTaskCreate(clock_task, "rv_clock", 3072, NULL, 2, NULL) != pdPASS) {
+    if (xTaskCreateWithCaps(clock_task, "rv_clock", 3072, NULL, 2, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;

@@ -10,6 +10,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include "rv_clock.h"
@@ -263,7 +264,7 @@ esp_err_t rv_board_init(void)
     ESP_LOGI(TAG, "rotazione display %d", CONFIG_RV_DISPLAY_ROTATION);
     i2c_scan();
 
-    if (xTaskCreate(touch_watchdog_task, "touch_wd", 2560, NULL, 2, NULL) != pdPASS) {
+    if (xTaskCreateWithCaps(touch_watchdog_task, "touch_wd", 2560, NULL, 2, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
         ESP_LOGW(TAG, "watchdog touch non creato");
     }
 #if CONFIG_RV_TOUCH_DEBUG
@@ -427,7 +428,7 @@ esp_err_t rv_board_brightness_start(void)
     esp_err_t err = bsp_display_brightness_set(start);
     if (err != ESP_OK) ESP_LOGW(TAG, "set brightness: %s", esp_err_to_name(err));
 
-    if (xTaskCreate(brightness_task, "rv_bright", 3072, NULL, 2, NULL) != pdPASS) return ESP_ERR_NO_MEM;
+    if (xTaskCreateWithCaps(brightness_task, "rv_bright", 3072, NULL, 2, NULL, MALLOC_CAP_SPIRAM) != pdPASS) return ESP_ERR_NO_MEM;
     ESP_LOGI(TAG, "luminosità iniziale %d%%%s", start, rv_board_night_mode_active() ? " (notte)" : "");
     return ESP_OK;
 }

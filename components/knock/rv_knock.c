@@ -4,8 +4,10 @@
 #include <string.h>
 
 #include "bsp/esp-bsp.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "rv_settings.h"
 
@@ -132,7 +134,7 @@ esp_err_t rv_knock_init(void)
         ESP_LOGI(TAG, "gesti da colpo disattivati (soglia 0): nessun task");
         return ESP_OK;
     }
-    if (xTaskCreate(knock_task, "rv_knock", 3072, NULL, 3, NULL) != pdPASS) return ESP_ERR_NO_MEM;
+    if (xTaskCreateWithCaps(knock_task, "rv_knock", 3072, NULL, 3, NULL, MALLOC_CAP_SPIRAM) != pdPASS) return ESP_ERR_NO_MEM;
     s_running = true;
     ESP_LOGI(TAG, "rilevamento colpi da accelerometro attivo (100 Hz)");
     return ESP_OK;

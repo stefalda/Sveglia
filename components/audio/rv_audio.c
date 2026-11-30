@@ -9,6 +9,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "rv_sounds.h"
 
@@ -642,7 +643,9 @@ esp_err_t rv_audio_init(void)
         ESP_LOGW(TAG, "codec ES8311 non disponibile: audio disabilitato");
         return ESP_ERR_NOT_FOUND;
     }
-    if (xTaskCreate(audio_task, "rv_audio", 3072, NULL, 6, &s_task) != pdPASS) return ESP_ERR_NO_MEM;
+    if (xTaskCreateWithCaps(audio_task, "rv_audio", 3072, NULL, 6, &s_task, MALLOC_CAP_SPIRAM) != pdPASS) {
+        return ESP_ERR_NO_MEM;
+    }
     ESP_LOGI(TAG, "audio pronto (%d Hz, %d ch)", RV_AUDIO_RATE, RV_AUDIO_CHANNELS);
     return ESP_OK;
 }

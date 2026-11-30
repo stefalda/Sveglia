@@ -79,6 +79,7 @@ const rv_strings_t rv_str = {
     .wx_updated = "agg. ",
     .wx_updating = "aggiornamento…",
     .wx_refresh = "Aggiorna ora",
+    .wx_city_title = "Città",
     .ramp_duration = "Rampa volume",
     .brightness_day = "Luminosità giorno",
     .brightness_day_short = "Lum. giorno",

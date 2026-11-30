@@ -366,10 +366,12 @@ lv_display_t *bsp_display_start_with_config(const bsp_display_cfg_t *cfg)
             .interface = ESP_LV_ADAPTER_PANEL_IF_OTHER,
             .rotation = landscape ? ESP_LV_ADAPTER_ROTATE_0 : cfg->rotation,
             .hor_res = hor_res, .ver_res = ver_res,
-            /* PATCH LOCALE: i buffer di disegno in PSRAM liberano ~25 KB di RAM
-             * interna, che servono ai task e al TLS (meteo). */
-            .buffer_height = 20, .use_psram = true,
-            .enable_ppa_accel = false, .require_double_buffer = true,
+            /* PATCH LOCALE: buffer in RAM interna (il driver SPI fa DMA; in PSRAM
+             * il disegno fallisce con ESP_ERR_NO_MEM). 20 righe: sotto le 16
+             * l'adapter entra in loop nel task di disegno. Un solo buffer:
+             * libera 12.8 KB di RAM interna che servono al TLS del meteo. */
+            .buffer_height = 20, .use_psram = false,
+            .enable_ppa_accel = false, .require_double_buffer = false,
         },
         .tear_avoid_mode = cfg->tear_avoid_mode,
     };

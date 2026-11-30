@@ -429,6 +429,10 @@ static void build_home(void)
     style_screen(s_scr_home);
     lv_obj_add_flag(s_scr_home, LV_OBJ_FLAG_CLICKABLE);
 
+    /* temperatura esterna in alto a destra, sotto le icone di stato */
+    s_lbl_wx = make_label(s_scr_home, &rv_font_16, COL_DIM, LV_ALIGN_TOP_RIGHT, -12, 30, "");
+    lv_obj_add_flag(s_lbl_wx, LV_OBJ_FLAG_HIDDEN);
+
     /* icona Wi-Fi in alto a sinistra, NTP in alto a destra (piccole) */
     s_ico_wifi = make_label(s_scr_home, &rv_icons_16, COL_DIM, LV_ALIGN_TOP_LEFT, 12, 8, RV_SYMBOL_NO_WIFI);
     s_ico_ntp = make_label(s_scr_home, &rv_icons_16, COL_DIM, LV_ALIGN_TOP_RIGHT, -12, 8, LV_SYMBOL_REFRESH);
@@ -1309,7 +1313,9 @@ static void build_weather(void)
 
     /* icona + temperatura + condizione */
     s_wx_icon = make_label(s_scr_weather, &rv_icons_28, COL_ACCENT, LV_ALIGN_TOP_LEFT, 20, 44, "");
-    s_wx_temp = make_label(s_scr_weather, &rv_font_64, COL_TEXT, LV_ALIGN_TOP_LEFT, 62, 22, "--");
+    /* rv_font_64 contiene solo cifre e ':' (serve all'orologio): per "9°C" serve
+     * un font con il Latin-1 completo */
+    s_wx_temp = make_label(s_scr_weather, &rv_font_48, COL_TEXT, LV_ALIGN_TOP_LEFT, 62, 30, "--");
     s_wx_cond = make_label(s_scr_weather, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 66, 92, "");
     s_wx_minmax = make_label(s_scr_weather, &rv_font_16, COL_DIM, LV_ALIGN_TOP_LEFT, 66, 120, "");
     s_wx_updated = make_label(s_scr_weather, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 20, 154, "");
@@ -1937,15 +1943,17 @@ static void update_home(void)
     }
     lv_label_set_text(s_lbl_env, buf);
 
-    /* il pulsante meteo compare solo se c'è un dato e i pulsanti sono visibili */
+    /* meteo esterno: "est 9°" in alto a destra + pulsante disponibile */
     rv_weather_t wx;
     const bool wx_ok = rv_weather_get(&wx);
-    if (wx_ok != s_btn_weather_hidden && s_btn_weather) {
-        /* niente: la visibilità segue home_buttons_show */
+    if (wx_ok && s_lbl_wx) {
+        snprintf(buf, sizeof(buf), "est %.0f°", (double)wx.temp_c);
+        lv_label_set_text(s_lbl_wx, buf);
+        lv_obj_remove_flag(s_lbl_wx, LV_OBJ_FLAG_HIDDEN);
+    } else if (s_lbl_wx) {
+        lv_obj_add_flag(s_lbl_wx, LV_OBJ_FLAG_HIDDEN);
     }
-    if (s_btn_weather) {
-        if (!wx_ok) lv_obj_add_flag(s_btn_weather, LV_OBJ_FLAG_HIDDEN);
-    }
+    if (s_btn_weather && !wx_ok) lv_obj_add_flag(s_btn_weather, LV_OBJ_FLAG_HIDDEN);
 
     /* sveglia: riga con icona + orario solo se ce n'è una attiva */
     rv_alarm_state_t as;

@@ -237,6 +237,8 @@ static void settings_defaults(rv_settings_t *s)
     s->ring_timeout_s = RV_DEFAULT_RING_TIMEOUT_S;
     s->retry_delay_s = RV_DEFAULT_RETRY_DELAY_S;
     s->screen_flip = false;
+    s->vol_max = 100;
+    s->ramp_s = 20;
     s->touch_flags = (uint8_t)(RV_DEF_SWAP | RV_DEF_MX | RV_DEF_MY);
 }
 
@@ -569,6 +571,8 @@ enum {
     F_RING,
     F_RETRY,
     F_SCREEN_FLIP,
+    F_VOL_MAX,
+    F_RAMP_S,
 };
 
 static void tlv_put(uint8_t *buf, size_t cap, size_t *pos, uint8_t id, const void *data, uint8_t len)
@@ -606,6 +610,8 @@ static size_t settings_encode(const rv_settings_t *s, uint8_t *buf, size_t cap)
     tlv_put(buf, cap, &pos, F_RING, &s->ring_timeout_s, sizeof(s->ring_timeout_s));
     tlv_put(buf, cap, &pos, F_RETRY, &s->retry_delay_s, sizeof(s->retry_delay_s));
     tlv_put(buf, cap, &pos, F_SCREEN_FLIP, &s->screen_flip, 1);
+    tlv_put(buf, cap, &pos, F_VOL_MAX, &s->vol_max, 1);
+    tlv_put(buf, cap, &pos, F_RAMP_S, &s->ramp_s, 1);
     return pos;
 }
 
@@ -686,6 +692,12 @@ static void settings_decode(rv_settings_t *s, const uint8_t *buf, size_t len)
             break;
         case F_SCREEN_FLIP:
             if (sz == 1) s->screen_flip = d[0] != 0;
+            break;
+        case F_VOL_MAX:
+            if (sz == 1) s->vol_max = d[0];
+            break;
+        case F_RAMP_S:
+            if (sz == 1) s->ramp_s = d[0];
             break;
         default:
             break; /* campo sconosciuto: ignorato */

@@ -39,6 +39,27 @@ static void test_validity(void)
     rv_alarm_cfg_t a = {.hour = 6, .minute = 30, .weekday_mask = 0x1F, .enabled = true, .volume = 50, .snooze_minutes = 5};
     CHECK(rv_alarm_cfg_valid(&a));
 
+    /* limite dei toni: le suonerie disponibili sono piu' di 4 (bug reale: un id 4
+     * faceva fallire l'intero salvataggio) */
+    a.tone_id = 4;
+    CHECK(rv_alarm_cfg_valid(&a));
+    a.tone_id = 15;
+    CHECK(rv_alarm_cfg_valid(&a));
+    a.tone_id = 16;
+    CHECK(!rv_alarm_cfg_valid(&a));
+    a.tone_id = 0;
+
+    a.snooze_minutes = 31;
+    CHECK(!rv_alarm_cfg_valid(&a));
+    a.snooze_minutes = 5;
+
+    a.repeat_mode = RV_ALARM_REPEAT_ONCE;
+    a.weekday_mask = 0;
+    CHECK(rv_alarm_cfg_valid(&a));
+    a.repeat_mode = RV_ALARM_REPEAT_WEEKLY;
+    CHECK(!rv_alarm_cfg_valid(&a));
+    a.weekday_mask = 0x1F;
+
     a.hour = 24;
     CHECK(!rv_alarm_cfg_valid(&a));
     a.hour = 6;
@@ -250,6 +271,72 @@ static void test_night_window(void)
     CHECK(rv_night_contains(start, end, 3, 23 * 60) == false);
 }
 
+static void test_masks(void)
+{
+    rv_alarm_cfg_t a = {.hour = 7, .minute = 15, .enabled = true, .volume = 50, .snooze_minutes = 5};
+    struct tm nx;
+    time_t now = local_epoch(2026, 12, 2, 9, 0); /* mercoledì */
+
+    /* solo domenica -> prossima domenica 06/12 */
+    a.weekday_mask = 1u << 6;
+    time_t next = rv_alarm_next_occurrence(&a, now);
+    localtime_r(&next, &nx);
+    CHECK(nx.tm_wday == 0 && nx.tm_hour == 7 && nx.tm_min == 15);
+    CHECK(next - now > 24 * 3600);
+
+    /* solo mercoledì, ora già passata -> mercoledì prossimo */
+    a.weekday_mask = 1u << 2;
+    next = rv_alarm_next_occurrence(&a, now);
+    localtime_r(&next, &nx);
+    CHECK(nx.tm_wday == 3 && next - now > 6 * 24 * 3600);
+
+    /* sabato+ domenica */
+    a.weekday_mask = (1u << 5) | (1u << 6);
+    next = rv_alarm_next_occurrence(&a, now);
+    localtime_r(&next, &nx);
+    CHECK(nx.tm_wday == 6); /* sabato 05/12 */
+
+    /* passaggio d'anno: 31/12/2026 (giovedì) 23:00 -> 01/01/2027 07:15 */
+    a.weekday_mask = 0x7F;
+    now = local_epoch(2026, 12, 31, 23, 0);
+    next = rv_alarm_next_occurrence(&a, now);
+    localtime_r(&next, &nx);
+    CHECK(nx.tm_year == 2027 - 1900 && nx.tm_mon == 0 && nx.tm_mday == 1 && nx.tm_hour == 7);
+}
+
+static void test_occurrence_fresh(void)
+{
+    /* occorrenza esattamente adesso: buona */
+    CHECK(rv_alarm_occurrence_fresh(1000000, 1000000, RV_ALARM_STALE_S));
+    /* 60 s di ritardo: buona */
+    CHECK(rv_alarm_occurrence_fresh(1000000, 1000060, RV_ALARM_STALE_S));
+    /* 3 ore di ritardo: scaduta -> non deve suonare (era il bug "suona appena accesa") */
+    CHECK(!rv_alarm_occurrence_fresh(1000000, 1000000 + 3 * 3600, RV_ALARM_STALE_S));
+    /* occorrenza nel futuro: non è il momento */
+    CHECK(!rv_alarm_occurrence_fresh(1000000, 999000, RV_ALARM_STALE_S));
+    /* nessuna occorrenza */
+    CHECK(!rv_alarm_occurrence_fresh(0, 1000000, RV_ALARM_STALE_S));
+    /* now più piccolo della tolleranza: nessun underflow */
+    CHECK(rv_alarm_occurrence_fresh(1, 50, RV_ALARM_STALE_S));
+}
+
+static void test_dst_with_mask(void)
+{
+    /* 29/03/2026 è domenica (cambio ora legale). Con mask lun-ven la prossima
+     * occorrenza è lunedì 30/03 alle 02:30, quando l'ora legale è già attiva
+     * (quindi 02:30 esiste davvero). */
+    rv_alarm_cfg_t a = {.hour = 2, .minute = 30, .weekday_mask = 0x1F, .enabled = true, .volume = 50,
+                        .snooze_minutes = 5};
+    time_t now = local_epoch(2026, 3, 29, 12, 0); /* domenica pomeriggio */
+    time_t next = rv_alarm_next_occurrence(&a, now);
+    struct tm nx;
+    localtime_r(&next, &nx);
+    CHECK(next > now);
+    CHECK(nx.tm_wday == 1);                    /* lunedì */
+    CHECK(nx.tm_mday == 30 && nx.tm_mon == 2); /* 30 marzo */
+    CHECK(nx.tm_hour == 2 && nx.tm_min == 30); /* orario esistente, ora legale già attiva */
+}
+
 int main(void)
 {
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
@@ -264,6 +351,9 @@ int main(void)
     test_days_label();
     test_once_alarm();
     test_night_window();
+    test_masks();
+    test_occurrence_fresh();
+    test_dst_with_mask();
 
     printf("OK: %d controlli superati\n", g_checks);
     return 0;

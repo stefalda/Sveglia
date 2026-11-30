@@ -81,6 +81,10 @@ typedef struct {
      * nell'altro verso). Si applica a pannello e touch a runtime. */
     bool screen_flip;
 
+    /* Limite di sicurezza del volume e durata della rampa della sveglia. */
+    uint8_t vol_max;    /* 10..100 */
+    uint8_t ramp_s;     /* 0..60 secondi */
+
     /* Mappatura del touch (bit0 swap_xy, bit1 mirror_x, bit2 mirror_y).
      * Regolabile dalla schermata "Touch" senza riflashare. */
     uint8_t touch_flags;

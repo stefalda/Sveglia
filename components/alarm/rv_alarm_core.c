@@ -58,6 +58,14 @@ time_t rv_alarm_next_occurrence(const rv_alarm_cfg_t *a, time_t now)
     return 0;
 }
 
+bool rv_alarm_occurrence_fresh(time_t next, time_t now, uint32_t tolerance_s)
+{
+    if (next <= 0) return false;
+    if (now < next) return false;                 /* non è ancora il momento */
+    if ((time_t)tolerance_s > now) return true;   /* niente underflow */
+    return (now - next) <= (time_t)tolerance_s;
+}
+
 void rv_alarm_days_label(const rv_alarm_cfg_t *a, char *buf, size_t len)
 {
     static const char *short_days[RV_ALARM_DAYS] = {"Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"};

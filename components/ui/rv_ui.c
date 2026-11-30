@@ -66,7 +66,7 @@ static lv_obj_t *s_btn_alarms, *s_btn_settings;
 static uint32_t s_btn_shown_ms;
 #define HOME_BUTTONS_TIMEOUT_MS 5000
 /* elenco/modifica sveglie */
-static lv_obj_t *s_lbl_cfg_snooze, *s_lbl_cfg_ring, *s_lbl_cfg_retry;
+static lv_obj_t *s_lbl_cfg_snooze, *s_lbl_cfg_ring, *s_lbl_cfg_retry, *s_lbl_cfg_volmax, *s_lbl_cfg_ramp;
 static lv_obj_t *s_list, *s_roller_h, *s_roller_m, *s_day_btn[RV_ALARM_DAYS], *s_sw_enabled, *s_lbl_edit_title,
     *s_btn_mode[2], *s_lbl_tone;
 /* fascia notte */
@@ -78,6 +78,9 @@ static lv_obj_t *s_lbl_val_day, *s_lbl_val_night, *s_lbl_val_vol;
 static lv_obj_t *s_scr_info, *s_lbl_info;
 /* wifi */
 static lv_obj_t *s_ta_ssid, *s_ta_pass, *s_kb, *s_lbl_wifi_status;
+static lv_obj_t *s_scr_wifilist, *s_wifilist;
+static rv_net_ap_t s_scan_result[RV_NET_SCAN_MAX];
+static int s_scan_count;
 static bool s_knock_thr_dirty;
 /* test audio */
 static lv_obj_t *s_lbl_at_state, *s_lbl_at_numbers, *s_lbl_at_result;
@@ -169,6 +172,34 @@ static lv_obj_t *make_icon_button(lv_obj_t *parent, const char *symbol, const lv
     lv_obj_set_style_text_font(l, icon_font, 0);
     lv_obj_set_style_text_color(l, lv_color_hex(COL_TEXT), 0);
     lv_obj_center(l);
+    if (cb) lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+    return b;
+}
+
+/** Pulsante grande per la sveglia attiva: icona in alto, testo sotto. */
+static lv_obj_t *make_ring_button(lv_obj_t *parent, const char *symbol, const char *text, uint32_t bg,
+                                  lv_event_cb_t cb)
+{
+    lv_obj_t *b = lv_button_create(parent);
+    lv_obj_set_size(b, 146, 66);
+    lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(b, 14, 0);
+    lv_obj_set_style_shadow_width(b, 0, 0);
+    lv_obj_set_style_border_width(b, 0, 0);
+
+    lv_obj_t *icon = lv_label_create(b);
+    lv_label_set_text(icon, symbol);
+    lv_obj_set_style_text_font(icon, &rv_icons_28, 0);
+    lv_obj_set_style_text_color(icon, lv_color_hex(COL_TEXT), 0);
+    lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 8);
+
+    lv_obj_t *l = lv_label_create(b);
+    lv_label_set_text(l, text);
+    lv_obj_set_style_text_font(l, &rv_font_16, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(COL_TEXT), 0);
+    lv_obj_align(l, LV_ALIGN_BOTTOM_MID, 0, -10);
+
     if (cb) lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
     return b;
 }
@@ -537,25 +568,61 @@ static void alarm_cfg_refresh(void)
     lv_label_set_text(s_lbl_cfg_ring, buf);
     snprintf(buf, sizeof(buf), "%u min", (unsigned)st->retry_delay_s / 60);
     lv_label_set_text(s_lbl_cfg_retry, buf);
+    snprintf(buf, sizeof(buf), "%u%%", (unsigned)st->vol_max);
+    lv_label_set_text(s_lbl_cfg_volmax, buf);
+    if (st->ramp_s == 0) snprintf(buf, sizeof(buf), "%s", rv_str.off);
+    else snprintf(buf, sizeof(buf), "%u s", (unsigned)st->ramp_s);
+    lv_label_set_text(s_lbl_cfg_ramp, buf);
 }
 
-/* user_data: 1 = snooze, 2 = durata suoneria, 3 = pausa prima del secondo tentativo */
+/* user_data: campo * 10 + segno  (es. +12 = campo 1, +1; -12 = campo 1, -1) */
+#define CFG_FIELD(u) ((u) / 10)
+#define CFG_SIGN(u) ((u) % 10 ? 1 : -1)
+
 static void on_alarm_cfg_step(lv_event_t *e)
 {
-    const int which = (int)(intptr_t)lv_event_get_user_data(e);
+    const int arg = (int)(intptr_t)lv_event_get_user_data(e);
+    const int field = CFG_FIELD(arg < 0 ? -arg : arg);
+    const bool up = arg > 0;
     rv_settings_t st;
     rv_settings_get(&st);
-    switch (which) {
-    case 1:
-        if (st.snooze_minutes <= 1) st.snooze_minutes = 30;
-        else st.snooze_minutes--;
+
+    switch (field) {
+    case 1: { /* snooze 1..30 */
+        int v = (int)st.snooze_minutes + (up ? 1 : -1);
+        if (v < 1) v = 1;
+        if (v > 30) v = 30;
+        st.snooze_minutes = (uint8_t)v;
         break;
-    case 2:
-        st.ring_timeout_s = (uint16_t)(st.ring_timeout_s >= 300 ? 20 : st.ring_timeout_s + 10);
+    }
+    case 2: { /* durata suoneria 20..300, passo 10 */
+        int v = (int)st.ring_timeout_s + (up ? 10 : -10);
+        if (v < 20) v = 20;
+        if (v > 300) v = 300;
+        st.ring_timeout_s = (uint16_t)v;
         break;
-    default:
-        st.retry_delay_s = (uint16_t)(st.retry_delay_s >= 1800 ? 60 : st.retry_delay_s + 60);
+    }
+    case 3: { /* pausa prima del secondo tentativo 60..1800, passo 60 */
+        int v = (int)st.retry_delay_s + (up ? 60 : -60);
+        if (v < 60) v = 60;
+        if (v > 1800) v = 1800;
+        st.retry_delay_s = (uint16_t)v;
         break;
+    }
+    case 4: { /* volume massimo 10..100, passo 5 */
+        int v = (int)st.vol_max + (up ? 5 : -5);
+        if (v < 10) v = 10;
+        if (v > 100) v = 100;
+        st.vol_max = (uint8_t)v;
+        break;
+    }
+    default: { /* rampa 0..60, passo 5 */
+        int v = (int)st.ramp_s + (up ? 5 : -5);
+        if (v < 0) v = 0;
+        if (v > 60) v = 60;
+        st.ramp_s = (uint8_t)v;
+        break;
+    }
     }
     (void)rv_settings_save(&st);
     alarm_cfg_refresh();
@@ -567,25 +634,33 @@ static void on_alarm_cfg_back(lv_event_t *e)
     show_alarms();
 }
 
-static lv_obj_t *make_cfg_row(lv_obj_t *parent, int y, const char *label, lv_obj_t **value, int which)
+/** Riga compatta: etichetta a sinistra, [−][valore][+] a destra. */
+static void make_cfg_row(lv_obj_t *parent, int y, const char *label, lv_obj_t **value, int field)
 {
-    make_label(parent, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, y, label);
+    make_label(parent, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, y + 6, label);
+
     lv_obj_t *row = lv_obj_create(parent);
-    lv_obj_set_size(row, 288, 34);
-    lv_obj_align(row, LV_ALIGN_TOP_MID, 0, y + 16);
+    lv_obj_set_size(row, 150, 28);
+    lv_obj_align(row, LV_ALIGN_TOP_RIGHT, -14, y);
     lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(row, 0, 0);
     lv_obj_set_style_pad_all(row, 0, 0);
-    lv_obj_set_style_pad_column(row, 12, 0);
+    lv_obj_set_style_pad_column(row, 8, 0);
     lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    /* un solo pulsante che scorre fra i valori ammessi */
-    lv_obj_t *b = make_icon_button(row, LV_SYMBOL_PLUS, &rv_icons_20, 34, COL_PANEL_HI, NULL);
-    lv_obj_add_event_cb(b, on_alarm_cfg_step, LV_EVENT_CLICKED, (void *)(intptr_t)which);
-    *value = make_label_auto(row, &rv_font_20, COL_TEXT, "-");
-    return row;
+    lv_obj_t *minus = make_icon_button(row, LV_SYMBOL_MINUS, &rv_icons_20, 28, COL_PANEL_HI, NULL);
+    lv_obj_add_event_cb(minus, on_alarm_cfg_step, LV_EVENT_CLICKED, (void *)(intptr_t)(-field * 10));
+    lv_obj_add_event_cb(minus, on_alarm_cfg_step, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(intptr_t)(-field * 10));
+
+    *value = make_label_auto(row, &rv_font_16, COL_TEXT, "-");
+    lv_obj_set_style_text_align(*value, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(*value, 58);
+
+    lv_obj_t *plus = make_icon_button(row, LV_SYMBOL_PLUS, &rv_icons_20, 28, COL_PANEL_HI, NULL);
+    lv_obj_add_event_cb(plus, on_alarm_cfg_step, LV_EVENT_CLICKED, (void *)(intptr_t)(field * 10 + 1));
+    lv_obj_add_event_cb(plus, on_alarm_cfg_step, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(intptr_t)(field * 10 + 1));
 }
 
 static void build_alarm_cfg(void)
@@ -597,11 +672,13 @@ static void build_alarm_cfg(void)
     lv_obj_t *back = make_back_button(s_scr_alarm_cfg, on_alarm_cfg_back, 40, 30);
     lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -12, 0);
 
-    make_cfg_row(s_scr_alarm_cfg, 42, rv_str.snooze_minutes, &s_lbl_cfg_snooze, 1);
-    make_cfg_row(s_scr_alarm_cfg, 104, rv_str.ring_duration, &s_lbl_cfg_ring, 2);
-    make_cfg_row(s_scr_alarm_cfg, 166, rv_str.retry_after, &s_lbl_cfg_retry, 3);
+    make_cfg_row(s_scr_alarm_cfg, 32, rv_str.snooze_minutes, &s_lbl_cfg_snooze, 1);
+    make_cfg_row(s_scr_alarm_cfg, 64, rv_str.ring_duration, &s_lbl_cfg_ring, 2);
+    make_cfg_row(s_scr_alarm_cfg, 96, rv_str.retry_after, &s_lbl_cfg_retry, 3);
+    make_cfg_row(s_scr_alarm_cfg, 128, rv_str.max_volume, &s_lbl_cfg_volmax, 4);
+    make_cfg_row(s_scr_alarm_cfg, 160, rv_str.ramp_duration, &s_lbl_cfg_ramp, 5);
 
-    make_label(s_scr_alarm_cfg, &rv_font_14, COL_DIM, LV_ALIGN_BOTTOM_LEFT, 16, -8, rv_str.alarm_cfg_hint);
+    make_label(s_scr_alarm_cfg, &rv_font_14, COL_DIM, LV_ALIGN_BOTTOM_LEFT, 16, -6, rv_str.alarm_cfg_hint);
     alarm_cfg_refresh();
 }
 
@@ -1170,6 +1247,9 @@ static void on_wifi_submit(lv_event_t *e)
     ESP_LOGI(TAG, "Wi-Fi: credenziali per \"%s\" salvate (%s)", ssid, esp_err_to_name(err));
 }
 
+static void on_wifi_row(lv_event_t *e);
+static void rebuild_wifi_list(void);
+
 /** La scansione blocca: gira in un task dedicato e aggiorna la UI con lock. */
 static void wifi_scan_task(void *arg)
 {
@@ -1190,24 +1270,24 @@ static void wifi_scan_task(void *arg)
         ESP_LOGI(TAG, "  \"%s\" ch=%u rssi=%d auth=%u", aps[i].ssid, aps[i].channel, aps[i].rssi, aps[i].authmode);
     }
 
-    if (bsp_display_lock(1000)) {
-        char buf[64];
+    if (bsp_display_lock(2000)) {
+        s_scan_count = (n > 0) ? n : 0;
+        if (n > 0) memcpy(s_scan_result, aps, sizeof(rv_net_ap_t) * (size_t)n);
+        rebuild_wifi_list();
         if (n <= 0) {
-            snprintf(buf, sizeof(buf), "%s", rv_str.no_networks);
+            lv_label_set_text(s_lbl_wifi_status, rv_str.no_networks);
         } else {
-            /* precompila con la rete più forte che non sia già selezionata */
-            strlcpy(buf, aps[0].ssid, sizeof(buf));
-            lv_textarea_set_text(s_ta_ssid, aps[0].ssid);
-            lv_keyboard_set_textarea(s_kb, s_ta_pass);
-            char msg[64];
-            snprintf(msg, sizeof(msg), "%d %s: %s", n, rv_str.networks, aps[0].ssid);
+            char msg[32];
+            snprintf(msg, sizeof(msg), "%d %s", n, rv_str.networks_found);
             lv_label_set_text(s_lbl_wifi_status, msg);
+            load_screen(s_scr_wifilist);
         }
-        if (n <= 0) lv_label_set_text(s_lbl_wifi_status, buf);
         bsp_display_unlock();
     }
     vTaskDelete(NULL);
 }
+
+static void on_wifi_scan(lv_event_t *e);
 
 static void on_wifi_scan(lv_event_t *e)
 {
@@ -1216,6 +1296,87 @@ static void on_wifi_scan(lv_event_t *e)
     if (xTaskCreate(wifi_scan_task, "wifi_scan", 4096, NULL, 3, NULL) != pdPASS) {
         lv_label_set_text(s_lbl_wifi_status, rv_str.no_networks);
     }
+}
+
+static void on_wifilist_rescan(lv_event_t *e)
+{
+    (void)e;
+    on_wifi_scan(e);
+}
+
+static void on_wifi_row(lv_event_t *e)
+{
+    const int idx = (int)(intptr_t)lv_event_get_user_data(e);
+    if (idx < 0 || idx >= s_scan_count) return;
+    lv_textarea_set_text(s_ta_ssid, s_scan_result[idx].ssid);
+    lv_keyboard_set_textarea(s_kb, s_ta_pass); /* il prossimo passo è la password */
+    load_screen(s_scr_wifi);
+}
+
+static void rebuild_wifi_list(void)
+{
+    if (!s_wifilist) return;
+    lv_obj_clean(s_wifilist);
+
+    if (s_scan_count <= 0) {
+        make_label(s_wifilist, &rv_font_16, COL_DIM, LV_ALIGN_TOP_MID, 0, 30, rv_str.no_networks);
+        return;
+    }
+    for (int i = 0; i < s_scan_count; i++) {
+        lv_obj_t *row = lv_button_create(s_wifilist);
+        lv_obj_set_size(row, 288, 38);
+        lv_obj_set_style_bg_color(row, lv_color_hex(COL_PANEL), 0);
+        lv_obj_set_style_radius(row, 8, 0);
+        lv_obj_set_style_border_width(row, 0, 0);
+        lv_obj_set_style_pad_all(row, 8, 0);
+
+        lv_obj_t *name = lv_label_create(row);
+        lv_label_set_text(name, s_scan_result[i].ssid);
+        lv_obj_set_style_text_font(name, &rv_font_16, 0);
+        lv_obj_set_style_text_color(name, lv_color_hex(COL_TEXT), 0);
+        lv_obj_align(name, LV_ALIGN_LEFT_MID, 2, 0);
+
+        char info[24];
+        snprintf(info, sizeof(info), "ch %u · %d dBm", s_scan_result[i].channel, s_scan_result[i].rssi);
+        lv_obj_t *meta = lv_label_create(row);
+        lv_label_set_text(meta, info);
+        lv_obj_set_style_text_font(meta, &rv_font_14, 0);
+        lv_obj_set_style_text_color(meta, lv_color_hex(COL_DIM), 0);
+        lv_obj_align(meta, LV_ALIGN_RIGHT_MID, -2, 0);
+
+        lv_obj_add_event_cb(row, on_wifi_row, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
+}
+
+static void on_wifilist_back(lv_event_t *e)
+{
+    (void)e;
+    load_screen(s_scr_wifi);
+}
+
+static void on_wifilist_rescan(lv_event_t *e);
+
+static void build_wifilist(void)
+{
+    s_scr_wifilist = lv_obj_create(NULL);
+    style_screen(s_scr_wifilist);
+
+    make_label(s_scr_wifilist, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 14, 2, rv_str.networks_found);
+    lv_obj_t *back = make_back_button(s_scr_wifilist, on_wifilist_back, 40, 30);
+    lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -12, 0);
+
+    s_wifilist = lv_obj_create(s_scr_wifilist);
+    lv_obj_set_size(s_wifilist, 296, 160);
+    lv_obj_align(s_wifilist, LV_ALIGN_TOP_MID, 0, 36);
+    lv_obj_set_style_bg_opa(s_wifilist, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_wifilist, 0, 0);
+    lv_obj_set_style_pad_all(s_wifilist, 0, 0);
+    lv_obj_set_style_pad_row(s_wifilist, 6, 0);
+    lv_obj_set_flex_flow(s_wifilist, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scroll_dir(s_wifilist, LV_DIR_VER);
+
+    lv_obj_t *rescan = make_button(s_scr_wifilist, rv_str.scan, 120, 34, COL_PANEL_HI, on_wifilist_rescan, NULL);
+    lv_obj_align(rescan, LV_ALIGN_BOTTOM_MID, 0, -6);
 }
 
 static void build_wifi(void)
@@ -1500,15 +1661,28 @@ static void build_ring(void)
     style_screen(s_scr_ring);
     lv_obj_set_style_bg_color(s_scr_ring, lv_color_hex(0x1A0A0A), 0);
 
-    make_label(s_scr_ring, &rv_font_20, COL_ALARM, LV_ALIGN_TOP_MID, 0, 10, rv_str.wake_up);
-    s_ring_time = make_label(s_scr_ring, &rv_font_64, COL_TEXT, LV_ALIGN_TOP_MID, 0, 28, "00:00");
-    s_ring_days = make_label(s_scr_ring, &rv_font_16, COL_DIM, LV_ALIGN_TOP_MID, 0, 108, "");
+    /* pillola "SVEGLIA" */
+    lv_obj_t *pill = lv_obj_create(s_scr_ring);
+    lv_obj_set_size(pill, 108, 26);
+    lv_obj_align(pill, LV_ALIGN_TOP_MID, 0, 6);
+    lv_obj_set_style_bg_color(pill, lv_color_hex(COL_ALARM), 0);
+    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(pill, 13, 0);
+    lv_obj_set_style_border_width(pill, 0, 0);
+    lv_obj_set_style_pad_all(pill, 0, 0);
+    lv_obj_remove_flag(pill, LV_OBJ_FLAG_SCROLLABLE);
+    make_label(pill, &rv_font_14, 0xFFFFFF, LV_ALIGN_CENTER, 0, 0, rv_str.wake_up);
 
-    lv_obj_t *snooze = make_button(s_scr_ring, rv_str.snooze, 146, 66, COL_PANEL_HI, on_ring_snooze, NULL);
-    lv_obj_align(snooze, LV_ALIGN_BOTTOM_LEFT, 12, -12);
-    s_lbl_ring_snooze = lv_obj_get_child(snooze, 0);
-    lv_obj_t *stop = make_button(s_scr_ring, rv_str.stop, 146, 66, COL_ALARM, on_ring_stop, NULL);
-    lv_obj_align(stop, LV_ALIGN_BOTTOM_RIGHT, -12, -12);
+    /* ora grande, poi giorni e suoneria */
+    s_ring_time = make_label(s_scr_ring, &rv_font_64, COL_TEXT, LV_ALIGN_TOP_MID, 0, 34, "00:00");
+    s_ring_days = make_label(s_scr_ring, &rv_font_16, COL_DIM, LV_ALIGN_TOP_MID, 0, 100, "");
+
+    lv_obj_t *snooze = make_ring_button(s_scr_ring, LV_SYMBOL_REFRESH, rv_str.snooze, COL_PANEL_HI, on_ring_snooze);
+    lv_obj_align(snooze, LV_ALIGN_BOTTOM_LEFT, 14, -12);
+    s_lbl_ring_snooze = lv_obj_get_child(snooze, 1); /* la seconda label è il testo */
+
+    lv_obj_t *stop = make_ring_button(s_scr_ring, RV_SYMBOL_NO_WIFI, rv_str.stop, COL_ALARM, on_ring_stop);
+    lv_obj_align(stop, LV_ALIGN_BOTTOM_RIGHT, -14, -12);
 }
 
 /* ---------------------------------------------------------------- tick */
@@ -1595,7 +1769,7 @@ static void update_home(void)
                 snprintf(buf, sizeof(buf), "%02u:%02u", a.hour, a.minute);
                 lv_label_set_text(s_ring_time, buf);
                 lv_label_set_text(s_ring_days, days);
-                snprintf(buf, sizeof(buf), "%s %u min", rv_str.snooze, (unsigned)rv_settings_ptr()->snooze_minutes);
+                snprintf(buf, sizeof(buf), "%u min", (unsigned)rv_settings_ptr()->snooze_minutes);
                 lv_label_set_text(s_lbl_ring_snooze, buf);
             }
             s_ring_shown = true;
@@ -1729,6 +1903,7 @@ esp_err_t rv_ui_init(void)
     build_night();
     build_settings();
     build_wifi();
+    build_wifilist();
     build_sensors();
     build_display();
     build_audio_test();

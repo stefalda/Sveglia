@@ -24,7 +24,7 @@ static const char *TAG = "rv_alarm";
 /* Un'occorrenza si suona solo se siamo vicini all'orario previsto. Se l'ora ha
  * fatto un salto (NTP che corregge, abilitazione con ora gia' passata, ora legale)
  * l'occorrenza risulterebbe "scaduta": si rischedula invece di suonare in ritardo. */
-#define STALE_OCCURRENCE_S 120
+#define STALE_OCCURRENCE_S RV_ALARM_STALE_S
 
 /* Tempi di "nessuno interagisce" dalle impostazioni (default 60 s / 300 s):
  * suona, poi riprova UNA volta e infine si ferma. */
@@ -157,9 +157,10 @@ static void start_ring_locked(const rv_alarm_cfg_t *cfg, bool from_snooze)
     rv_settings_get(&st);
     (void)cfg;
     uint8_t vol = st.volume;
+    if (vol > st.vol_max) vol = st.vol_max; /* limite di sicurezza */
 
     ESP_LOGI(TAG, "sveglia %u ATTIVA (%02u:%02u, volume %u)", (unsigned)cfg->id, cfg->hour, cfg->minute, vol);
-    rv_audio_play_alarm_tone(cfg->tone_id, vol, 20000);
+    rv_audio_play_alarm_tone(cfg->tone_id, vol, (uint32_t)st.ramp_s * 1000U);
 }
 
 static void stop_ring_locked(void)
@@ -234,7 +235,7 @@ static void alarm_task(void *arg)
             }
             if (now < slot->next) continue;
 
-            if ((now - slot->next) > STALE_OCCURRENCE_S) {
+            if (!rv_alarm_occurrence_fresh(slot->next, now, STALE_OCCURRENCE_S)) {
                 /* occorrenza scaduta: si rischedula senza suonare */
                 ESP_LOGW(TAG, "sveglia %u: occorrenza scaduta di %ld s, rischedulata (non suona)",
                          (unsigned)slot->cfg.id, (long)(now - slot->next));

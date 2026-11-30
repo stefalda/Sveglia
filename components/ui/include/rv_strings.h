@@ -66,6 +66,7 @@ typedef struct {
     const char *rtc_missing;
     const char *scan;
     const char *scan_failed;
+    const char *networks_found;
     const char *scanning;
     const char *no_networks;
     const char *networks;
@@ -78,6 +79,8 @@ typedef struct {
     const char *off;
     const char *tone;
     const char *save_failed;
+    const char *max_volume;
+    const char *ramp_duration;
     const char *brightness_day;
     const char *brightness_day_short;
     const char *brightness_night_short;

@@ -10,6 +10,7 @@
 
 #define RV_ALARM_MAX 8
 #define RV_ALARM_DAYS 7
+#define RV_ALARM_STALE_S 120 /* tolleranza: oltre, l'occorrenza è scaduta */
 
 /** Modalità di ripetizione. */
 typedef enum {
@@ -45,6 +46,13 @@ bool rv_alarm_weekday_selected(const rv_alarm_cfg_t *a, int idx);
  * oggi o domani, indipendentemente dalla maschera dei giorni.
  */
 time_t rv_alarm_next_occurrence(const rv_alarm_cfg_t *a, time_t now);
+
+/**
+ * Un'occorrenza è "buona" solo se siamo vicini all'orario previsto: oltre
+ * `tolerance_s` di ritardo si considera scaduta (salto d'ora, NTP, abilitazione
+ * con ora già passata) e non va suonata.
+ */
+bool rv_alarm_occurrence_fresh(time_t next, time_t now, uint32_t tolerance_s);
 
 /** Testo breve dei giorni selezionati ("Lun-Ven", "Una tantum", ...). */
 void rv_alarm_days_label(const rv_alarm_cfg_t *a, char *buf, size_t len);

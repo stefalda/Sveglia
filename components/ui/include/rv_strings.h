@@ -86,6 +86,7 @@ typedef struct {
     const char *wx_updating;
     const char *wx_refresh;
     const char *wx_city_title;
+    const char *wx_next_days;
     const char *ramp_duration;
     const char *brightness_day;
     const char *brightness_day_short;

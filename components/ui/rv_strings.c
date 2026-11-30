@@ -80,6 +80,7 @@ const rv_strings_t rv_str = {
     .wx_updating = "aggiornamento…",
     .wx_refresh = "Aggiorna ora",
     .wx_city_title = "Città",
+    .wx_next_days = "prossimi giorni",
     .ramp_duration = "Rampa volume",
     .brightness_day = "Luminosità giorno",
     .brightness_day_short = "Lum. giorno",

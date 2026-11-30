@@ -59,6 +59,7 @@ typedef struct {
     float tmax_c;
     uint32_t updated;
     uint8_t city;
+    rv_weather_day_t day[RV_WEATHER_DAYS];
 } wx_cache_t;
 
 int rv_weather_city_count(void)
@@ -147,11 +148,19 @@ static bool parse_json(const char *json, wx_cache_t *out)
     if (ok && cJSON_IsObject(daily)) {
         const cJSON *tmin = cJSON_GetObjectItem(daily, "temperature_2m_min");
         const cJSON *tmax = cJSON_GetObjectItem(daily, "temperature_2m_max");
-        if (cJSON_IsArray(tmin) && cJSON_GetArraySize(tmin) > 0) {
-            out->tmin_c = (float)cJSON_GetArrayItem(tmin, 0)->valuedouble;
+        const cJSON *dcode = cJSON_GetObjectItem(daily, "weather_code");
+        const int n = cJSON_IsArray(tmin) ? cJSON_GetArraySize(tmin) : 0;
+        for (int i = 0; i < n && i < RV_WEATHER_DAYS; i++) {
+            const cJSON *a = cJSON_GetArrayItem(tmin, i);
+            const cJSON *b = cJSON_IsArray(tmax) ? cJSON_GetArrayItem(tmax, i) : NULL;
+            const cJSON *c = cJSON_IsArray(dcode) ? cJSON_GetArrayItem(dcode, i) : NULL;
+            if (cJSON_IsNumber(a)) out->day[i].tmin_c = (float)a->valuedouble;
+            if (cJSON_IsNumber(b)) out->day[i].tmax_c = (float)b->valuedouble;
+            if (cJSON_IsNumber(c)) out->day[i].code = (int8_t)c->valueint;
         }
-        if (cJSON_IsArray(tmax) && cJSON_GetArraySize(tmax) > 0) {
-            out->tmax_c = (float)cJSON_GetArrayItem(tmax, 0)->valuedouble;
+        if (n > 0) { /* oggi comodo: min/max di day[0] */
+            out->tmin_c = out->day[0].tmin_c;
+            out->tmax_c = out->day[0].tmax_c;
         }
     }
     cJSON_Delete(root);
@@ -170,6 +179,7 @@ static void cache_save(void)
         .tmax_c = s_wx.tmax_c,
         .updated = s_wx.updated,
         .city = s_wx.city,
+        .day = {s_wx.day[0], s_wx.day[1], s_wx.day[2], s_wx.day[3]},
     };
     (void)nvs_set_blob(h, NVS_KEY, &c, sizeof(c));
     (void)nvs_commit(h);
@@ -190,6 +200,7 @@ static void cache_load(void)
         s_wx.tmax_c = c.tmax_c;
         s_wx.updated = c.updated;
         s_wx.city = c.city;
+        for (int i = 0; i < RV_WEATHER_DAYS; i++) s_wx.day[i] = c.day[i];
         ESP_LOGI(TAG, "cache: %.1f°C \"%s\" (%s)", (double)s_wx.temp_c, rv_weather_code_text(s_wx.code),
                  rv_weather_city_name(s_wx.city));
     }
@@ -204,7 +215,8 @@ static bool fetch(void)
     snprintf(url, sizeof(url),
              "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
              "&current=temperature_2m,weather_code"
-             "&daily=temperature_2m_min,temperature_2m_max&forecast_days=1&timezone=auto",
+             "&daily=temperature_2m_min,temperature_2m_max,weather_code"
+             "&forecast_days=4&timezone=auto",
              (double)s_cities[idx].lat, (double)s_cities[idx].lon);
 
     s_http_len = 0;
@@ -238,6 +250,7 @@ static bool fetch(void)
     s_wx.code = parsed.code;
     s_wx.tmin_c = parsed.tmin_c;
     s_wx.tmax_c = parsed.tmax_c;
+    for (int i = 0; i < RV_WEATHER_DAYS; i++) s_wx.day[i] = parsed.day[i];
     s_wx.updated = (uint32_t)time(NULL);
     s_wx.city = (uint8_t)idx;
     cache_save();

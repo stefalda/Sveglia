@@ -12,6 +12,15 @@
 
 #include "esp_err.h"
 
+/** Giorni di previsione scaricati (0 = oggi). */
+#define RV_WEATHER_DAYS 4
+
+typedef struct {
+    int8_t code;    /* codice WMO della giornata */
+    float tmin_c;   /* minima */
+    float tmax_c;   /* massima */
+} rv_weather_day_t;
+
 typedef struct {
     bool valid;           /* esiste un dato (anche vecchio) */
     float temp_c;         /* temperatura esterna attuale */
@@ -20,6 +29,7 @@ typedef struct {
     float tmax_c;         /* massima di oggi */
     uint32_t updated;     /* epoch dell'ultimo aggiornamento riuscito */
     uint8_t city;         /* indice della città usata */
+    rv_weather_day_t day[RV_WEATHER_DAYS]; /* day[0] = oggi */
 } rv_weather_t;
 
 /** Città disponibili (tabella statica, indice = posizione). */

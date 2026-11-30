@@ -64,12 +64,13 @@ static lv_obj_t *s_sw_flip, *s_lbl_flip_state;
 
 /* home */
 static lv_obj_t *s_lbl_time, *s_lbl_date, *s_lbl_env, *s_lbl_next, *s_lbl_bell_row;
-static lv_obj_t *s_ico_wx, *s_lbl_wx;
+static lv_obj_t *s_wx_box, *s_ico_wx, *s_lbl_wx, *s_lbl_wxmin;
 static lv_obj_t *s_scr_citylist, *s_citylist;
 static lv_obj_t *s_scr_weather, *s_wx_icon, *s_wx_temp, *s_wx_cond, *s_wx_minmax, *s_wx_updated, *s_wx_city;
+#define WX_FC_ROWS 3
+static lv_obj_t *s_wx_fc_ico[WX_FC_ROWS], *s_wx_fc_day[WX_FC_ROWS], *s_wx_fc_t[WX_FC_ROWS];
 static lv_obj_t *s_ico_bell, *s_ico_wifi, *s_ico_ntp;
-static lv_obj_t *s_btn_alarms, *s_btn_settings, *s_btn_weather;
-static bool s_btn_weather_hidden;
+static lv_obj_t *s_btn_alarms, *s_btn_settings;
 static uint32_t s_btn_shown_ms;
 #define HOME_BUTTONS_TIMEOUT_MS 5000
 /* elenco/modifica sveglie */
@@ -407,8 +408,8 @@ static void on_home_settings(lv_event_t *e)
 static void home_buttons_show(bool show)
 {
     if (!s_btn_alarms || !s_btn_settings) return;
-    lv_obj_t *btns[3] = {s_btn_alarms, s_btn_settings, s_btn_weather};
-    for (int i = 0; i < 3; i++) {
+    lv_obj_t *btns[2] = {s_btn_alarms, s_btn_settings};
+    for (int i = 0; i < 2; i++) {
         if (!btns[i]) continue;
         if (show) lv_obj_remove_flag(btns[i], LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(btns[i], LV_OBJ_FLAG_HIDDEN);
@@ -432,10 +433,19 @@ static void build_home(void)
     /* meteo esterno in alto a destra: icona della condizione + temperatura.
      * Due label allineate con align_to (niente flex: il flex in home mandava
      * LVGL in loop di layout). */
-    s_lbl_wx = make_label(s_scr_home, &rv_font_16, COL_DIM, LV_ALIGN_TOP_RIGHT, -12, 30, "");
-    s_ico_wx = make_label(s_scr_home, &rv_icons_16, COL_ACCENT, LV_ALIGN_TOP_RIGHT, -44, 29, "");
-    lv_obj_add_flag(s_lbl_wx, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(s_ico_wx, LV_OBJ_FLAG_HIDDEN);
+    s_wx_box = lv_obj_create(s_scr_home);
+    lv_obj_set_size(s_wx_box, 118, 44);
+    lv_obj_align(s_wx_box, LV_ALIGN_TOP_RIGHT, -12, 24);
+    lv_obj_set_style_bg_opa(s_wx_box, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_wx_box, 0, 0);
+    lv_obj_set_style_pad_all(s_wx_box, 0, 0);
+    lv_obj_remove_flag(s_wx_box, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_wx_box, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_wx_box, on_home_weather, LV_EVENT_CLICKED, NULL);
+    s_lbl_wx = make_label(s_wx_box, &rv_font_16, COL_TEXT, LV_ALIGN_TOP_RIGHT, -2, 0, "");
+    s_ico_wx = make_label(s_wx_box, &rv_icons_16, COL_ACCENT, LV_ALIGN_TOP_RIGHT, -46, -1, "");
+    s_lbl_wxmin = make_label(s_wx_box, &rv_font_16, COL_DIM, LV_ALIGN_TOP_RIGHT, -2, 22, "");
+    lv_obj_add_flag(s_wx_box, LV_OBJ_FLAG_HIDDEN);
 
     /* icona Wi-Fi in alto a sinistra, NTP in alto a destra (piccole) */
     s_ico_wifi = make_label(s_scr_home, &rv_icons_16, COL_DIM, LV_ALIGN_TOP_LEFT, 12, 8, RV_SYMBOL_NO_WIFI);
@@ -480,10 +490,6 @@ static void build_home(void)
     lv_obj_align(s_btn_alarms, LV_ALIGN_BOTTOM_LEFT, 16, -8);
     s_btn_settings = make_icon_button(s_scr_home, RV_SYMBOL_GEAR, &rv_icons_28, 54, COL_PANEL_HI, on_home_settings);
     lv_obj_align(s_btn_settings, LV_ALIGN_BOTTOM_RIGHT, -16, -8);
-    s_btn_weather = make_icon_button(s_scr_home, RV_SYMBOL_WX, &rv_icons_28, 54, COL_PANEL_HI, on_home_weather);
-    lv_obj_align(s_btn_weather, LV_ALIGN_BOTTOM_MID, 0, -8);
-    s_btn_weather_hidden = true;
-
     home_buttons_show(false);
 
     lv_obj_add_event_cb(s_scr_home, on_home_tap, LV_EVENT_CLICKED, NULL);
@@ -1204,6 +1210,8 @@ static void build_settings(void)
 
 /* ---------------------------------------------------------------- meteo */
 
+static const char *const s_dow_it[7] = {"dom", "lun", "mar", "mer", "gio", "ven", "sab"};
+
 static void update_weather_screen(void)
 {
     rv_weather_t wx;
@@ -1215,6 +1223,11 @@ static void update_weather_screen(void)
         lv_label_set_text(s_wx_cond, rv_str.wx_none);
         lv_label_set_text(s_wx_minmax, "");
         lv_label_set_text(s_wx_updated, "");
+        for (int i = 0; i < WX_FC_ROWS; i++) {
+            lv_label_set_text(s_wx_fc_ico[i], "");
+            lv_label_set_text(s_wx_fc_day[i], "");
+            lv_label_set_text(s_wx_fc_t[i], "");
+        }
     } else {
         snprintf(buf, sizeof(buf), "%.0f°C", (double)wx.temp_c);
         lv_label_set_text(s_wx_temp, buf);
@@ -1224,12 +1237,31 @@ static void update_weather_screen(void)
         struct tm tm_up;
         const time_t t = wx.updated;
         localtime_r(&t, &tm_up);
-        snprintf(buf, sizeof(buf), "%s %02d:%02d", rv_str.wx_updated, tm_up.tm_hour, tm_up.tm_min);
+        snprintf(buf, sizeof(buf), "%s%02d:%02d", rv_str.wx_updated, tm_up.tm_hour, tm_up.tm_min);
         lv_label_set_text(s_wx_updated, buf);
+        lv_label_set_text(s_wx_icon, rv_weather_code_symbol(wx.code));
+
+        /* prossimi giorni: i+1 nell'array, nome del giorno dalla data locale */
+        struct tm tm_now;
+        const time_t now_t = time(NULL);
+        localtime_r(&now_t, &tm_now);
+        for (int i = 0; i < WX_FC_ROWS; i++) {
+            const int d = i + 1;
+            if (d >= RV_WEATHER_DAYS) {
+                lv_label_set_text(s_wx_fc_ico[i], "");
+                lv_label_set_text(s_wx_fc_day[i], "");
+                lv_label_set_text(s_wx_fc_t[i], "");
+                continue;
+            }
+            lv_label_set_text(s_wx_fc_ico[i], rv_weather_code_symbol(wx.day[d].code));
+            lv_label_set_text(s_wx_fc_day[i], s_dow_it[(tm_now.tm_wday + d) % 7]);
+            snprintf(buf, sizeof(buf), "%.0f°/%.0f°", (double)wx.day[d].tmin_c, (double)wx.day[d].tmax_c);
+            lv_label_set_text(s_wx_fc_t[i], buf);
+        }
     }
     snprintf(buf, sizeof(buf), "%s", rv_weather_city_name(rv_settings_ptr()->weather_city));
     lv_label_set_text(s_wx_city, buf);
-    if (ok) lv_label_set_text(s_wx_icon, rv_weather_code_symbol(wx.code));
+    if (!ok) lv_label_set_text(s_wx_icon, rv_weather_code_symbol(-1));
 }
 
 static void on_city_row(lv_event_t *e)
@@ -1315,29 +1347,19 @@ static void build_weather(void)
     lv_obj_t *back = make_back_button(s_scr_weather, on_weather_back, 40, 30);
     lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -12, 0);
 
-    /* icona + temperatura + condizione */
-    s_wx_icon = make_label(s_scr_weather, &rv_icons_28, COL_ACCENT, LV_ALIGN_TOP_LEFT, 20, 44, "");
+    /* colonna sinistra: condizioni attuali */
+    s_wx_icon = make_label(s_scr_weather, &rv_icons_28, COL_ACCENT, LV_ALIGN_TOP_LEFT, 16, 42, "");
     /* rv_font_64 contiene solo cifre e ':' (serve all'orologio): per "9°C" serve
      * un font con il Latin-1 completo */
-    s_wx_temp = make_label(s_scr_weather, &rv_font_48, COL_TEXT, LV_ALIGN_TOP_LEFT, 62, 30, "--");
-    s_wx_cond = make_label(s_scr_weather, &rv_font_20, COL_TEXT, LV_ALIGN_TOP_LEFT, 66, 92, "");
-    s_wx_minmax = make_label(s_scr_weather, &rv_font_16, COL_DIM, LV_ALIGN_TOP_LEFT, 66, 120, "");
-    s_wx_updated = make_label(s_scr_weather, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 20, 154, "");
+    s_wx_temp = make_label(s_scr_weather, &rv_font_48, COL_TEXT, LV_ALIGN_TOP_LEFT, 54, 28, "--");
+    s_wx_cond = make_label(s_scr_weather, &rv_font_16, COL_TEXT, LV_ALIGN_TOP_LEFT, 16, 84, "");
+    s_wx_minmax = make_label(s_scr_weather, &rv_font_16, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 106, "");
+    s_wx_updated = make_label(s_scr_weather, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 126, "");
 
-    /* città: − nome + (scorre i preset, poi aggiorna) */
-    lv_obj_t *row = lv_obj_create(s_scr_weather);
-    lv_obj_set_size(row, 150, 30);
-    lv_obj_align(row, LV_ALIGN_TOP_LEFT, 14, 176);
-    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(row, 0, 0);
-    lv_obj_set_style_pad_all(row, 0, 0);
-    lv_obj_set_style_pad_column(row, 8, 0);
-    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-    lv_obj_t *pick = lv_button_create(row);
-    lv_obj_set_size(pick, 140, 30);
+    /* città: pulsante che apre la lista */
+    lv_obj_t *pick = lv_button_create(s_scr_weather);
+    lv_obj_set_size(pick, 138, 30);
+    lv_obj_align(pick, LV_ALIGN_TOP_LEFT, 16, 148);
     lv_obj_set_style_bg_color(pick, lv_color_hex(COL_PANEL), 0);
     lv_obj_set_style_radius(pick, 8, 0);
     lv_obj_set_style_border_width(pick, 0, 0);
@@ -1348,8 +1370,17 @@ static void build_weather(void)
     lv_obj_set_style_text_color(s_wx_city, lv_color_hex(COL_TEXT), 0);
     lv_obj_center(s_wx_city);
 
-    lv_obj_t *refresh = make_button(s_scr_weather, rv_str.wx_refresh, 130, 34, COL_ACCENT, on_wx_refresh, NULL);
-    lv_obj_align(refresh, LV_ALIGN_BOTTOM_RIGHT, -14, -10);
+    lv_obj_t *refresh = make_button(s_scr_weather, rv_str.wx_refresh, 138, 32, COL_ACCENT, on_wx_refresh, NULL);
+    lv_obj_align(refresh, LV_ALIGN_TOP_LEFT, 16, 184);
+
+    /* colonna destra: prossimi giorni */
+    make_label(s_scr_weather, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 168, 32, rv_str.wx_next_days);
+    for (int i = 0; i < WX_FC_ROWS; i++) {
+        const int y = 56 + i * 42;
+        s_wx_fc_ico[i] = make_label(s_scr_weather, &rv_icons_20, COL_ACCENT, LV_ALIGN_TOP_LEFT, 168, y, "");
+        s_wx_fc_day[i] = make_label(s_scr_weather, &rv_font_16, COL_TEXT, LV_ALIGN_TOP_LEFT, 194, y + 2, "");
+        s_wx_fc_t[i] = make_label(s_scr_weather, &rv_font_16, COL_DIM, LV_ALIGN_TOP_RIGHT, -14, y + 2, "");
+    }
 
     update_weather_screen();
 }
@@ -1950,19 +1981,17 @@ static void update_home(void)
     /* meteo esterno: "est 9°" in alto a destra + pulsante disponibile */
     rv_weather_t wx;
     const bool wx_ok = rv_weather_get(&wx);
-    if (wx_ok && s_lbl_wx && s_ico_wx) {
+    if (wx_ok && s_wx_box) {
         snprintf(buf, sizeof(buf), "%.0f°", (double)wx.temp_c);
         lv_label_set_text(s_lbl_wx, buf);
+        snprintf(buf, sizeof(buf), "%.0f°/%.0f°", (double)wx.tmin_c, (double)wx.tmax_c);
+        lv_label_set_text(s_lbl_wxmin, buf);
         lv_label_set_text(s_ico_wx, rv_weather_code_symbol(wx.code));
-        lv_obj_remove_flag(s_lbl_wx, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(s_ico_wx, LV_OBJ_FLAG_HIDDEN);
-        /* l'icona sta a sinistra del valore, a 6 px */
         lv_obj_align_to(s_ico_wx, s_lbl_wx, LV_ALIGN_OUT_LEFT_MID, -6, 0);
-    } else if (s_lbl_wx && s_ico_wx) {
-        lv_obj_add_flag(s_lbl_wx, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(s_ico_wx, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(s_wx_box, LV_OBJ_FLAG_HIDDEN);
+    } else if (s_wx_box) {
+        lv_obj_add_flag(s_wx_box, LV_OBJ_FLAG_HIDDEN);
     }
-    if (s_btn_weather && !wx_ok) lv_obj_add_flag(s_btn_weather, LV_OBJ_FLAG_HIDDEN);
 
     /* sveglia: riga con icona + orario solo se ce n'è una attiva */
     rv_alarm_state_t as;
@@ -2089,11 +2118,7 @@ static void tick_cb(lv_timer_t *t)
     if (active == s_scr_home) {
         if (s_btn_shown_ms != 0 && lv_tick_get() - s_btn_shown_ms > HOME_BUTTONS_TIMEOUT_MS) home_buttons_show(false);
     } else if (s_btn_shown_ms != 0) {
-        s_btn_weather = make_icon_button(s_scr_home, RV_SYMBOL_WX, &rv_icons_28, 54, COL_PANEL_HI, on_home_weather);
-    lv_obj_align(s_btn_weather, LV_ALIGN_BOTTOM_MID, 0, -8);
-    s_btn_weather_hidden = true;
-
-    home_buttons_show(false);
+        home_buttons_show(false);
     }
 
     /* il tasto BOOT (GPIO28) suona un beep di test: utile se il touch è da calibrare */

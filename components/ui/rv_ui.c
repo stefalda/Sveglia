@@ -181,7 +181,7 @@ static lv_obj_t *make_ring_button(lv_obj_t *parent, const char *symbol, const ch
                                   lv_event_cb_t cb)
 {
     lv_obj_t *b = lv_button_create(parent);
-    lv_obj_set_size(b, 146, 66);
+    lv_obj_set_size(b, 140, 66);
     lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(b, 14, 0);
@@ -1720,12 +1720,12 @@ static void build_ring(void)
     s_ring_days = make_label(s_scr_ring, &rv_font_16, COL_DIM, LV_ALIGN_TOP_MID, 0, 100, "");
 
     lv_obj_t *snooze = make_ring_button(s_scr_ring, LV_SYMBOL_REFRESH, rv_str.snooze, COL_PANEL_HI, on_ring_snooze);
-    lv_obj_align(snooze, LV_ALIGN_BOTTOM_LEFT, 14, -12);
+    lv_obj_align(snooze, LV_ALIGN_BOTTOM_LEFT, 16, -12);
     s_lbl_ring_snooze = lv_obj_get_child(lv_obj_get_child(snooze, 0), 1); /* row -> label testo */
 
     /* altoparlante barrato = "ferma l'audio" (glifo 0xF026 presente nel font icone) */
     lv_obj_t *stop = make_ring_button(s_scr_ring, LV_SYMBOL_MUTE, rv_str.stop, COL_ALARM, on_ring_stop);
-    lv_obj_align(stop, LV_ALIGN_BOTTOM_RIGHT, -14, -12);
+    lv_obj_align(stop, LV_ALIGN_BOTTOM_RIGHT, -16, -12);
 }
 
 /* ---------------------------------------------------------------- tick */

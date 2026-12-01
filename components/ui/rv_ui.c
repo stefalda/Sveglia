@@ -56,6 +56,9 @@ static const char *TAG = "rv_ui";
 #define RV_SYMBOL_BACK "\xEF\x81\xA0"
 /* Nuvola (Font Awesome cloud, 0xF0C2): pulsante meteo */
 #define RV_SYMBOL_WX "\xEF\x83\x82"
+/* Sole (0xF185) e luna (0xF186): indicatore dello stato dello schermo */
+#define RV_SYMBOL_SUN "\xEF\x86\x85"
+#define RV_SYMBOL_MOON "\xEF\x86\x86"
 
 static lv_obj_t *s_scr_alarm_cfg;
 static lv_obj_t *s_scr_home, *s_scr_alarms, *s_scr_edit, *s_scr_night, *s_scr_settings, *s_scr_wifi, *s_scr_sensors,
@@ -65,6 +68,8 @@ static lv_obj_t *s_sw_flip, *s_lbl_flip_state;
 /* home */
 static lv_obj_t *s_lbl_time, *s_lbl_date, *s_lbl_env, *s_lbl_next, *s_lbl_bell_row;
 static lv_obj_t *s_wx_box, *s_ico_wx, *s_lbl_wx, *s_lbl_wxmin;
+static lv_obj_t *s_disp_pill, *s_ico_disp, *s_lbl_disp;
+static void disp_pill_update(void);
 static lv_obj_t *s_scr_citylist, *s_citylist;
 static lv_obj_t *s_scr_weather, *s_wx_icon, *s_wx_temp, *s_wx_cond, *s_wx_minmax, *s_wx_updated, *s_wx_city;
 #define WX_FC_ROWS 3
@@ -330,6 +335,7 @@ static void tap_poll_cb(lv_timer_t *t)
             const bool allowed = !rv_display_is_on() || (lv_screen_active() == s_scr_home);
             if (allowed) {
                 rv_display_double_tap();
+                disp_pill_update();
                 ESP_LOGI(TAG, "colpo doppio: %s -> %s", display_mode_name(before),
                          display_mode_name(rv_display_mode()));
             } else {
@@ -367,6 +373,7 @@ static void tap_poll_cb(lv_timer_t *t)
                 if (allowed) {
                     ESP_LOGI(TAG, "doppio tocco");
                     rv_display_double_tap();
+                    disp_pill_update();
                 } else {
                     ESP_LOGI(TAG, "doppio tocco ignorato (schermata di impostazione)");
                 }
@@ -404,6 +411,17 @@ static void on_home_settings(lv_event_t *e)
     load_screen(s_scr_settings);
 }
 
+/** Indicatore a destra: lo schermo resta acceso ("fisso") o si spegne ("auto").
+ *  Il doppio tocco/colpo cambia lo stato, quindi va riletto a ogni cambio. */
+static void disp_pill_update(void)
+{
+    if (!s_ico_disp || !s_lbl_disp) return;
+    const bool always = (rv_display_mode() == RV_DISPLAY_ALWAYS);
+    lv_label_set_text(s_ico_disp, always ? RV_SYMBOL_SUN : RV_SYMBOL_MOON);
+    lv_label_set_text(s_lbl_disp, always ? rv_str.disp_fixed : rv_str.disp_auto);
+    lv_obj_set_style_text_color(s_ico_disp, lv_color_hex(always ? 0xFFC94A : COL_DIM), 0);
+}
+
 /** I pulsanti-icona della home compaiono al tocco e si nascondono da soli. */
 static void home_buttons_show(bool show)
 {
@@ -413,6 +431,11 @@ static void home_buttons_show(bool show)
         if (!btns[i]) continue;
         if (show) lv_obj_remove_flag(btns[i], LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(btns[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_disp_pill) {
+        if (show) disp_pill_update();
+        if (show) lv_obj_remove_flag(s_disp_pill, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_disp_pill, LV_OBJ_FLAG_HIDDEN);
     }
     s_btn_shown_ms = show ? (lv_tick_get() ? lv_tick_get() : 1) : 0;
 }
@@ -491,6 +514,21 @@ static void build_home(void)
     s_ico_wx = make_label(s_wx_box, &rv_icons_28, COL_ACCENT, LV_ALIGN_TOP_MID, 10, 2, "");
     s_lbl_wxmin = make_label(s_wx_box, &rv_font_16, COL_DIM, LV_ALIGN_TOP_MID, 0, 34, "");
     lv_obj_add_flag(s_wx_box, LV_OBJ_FLAG_HIDDEN);
+
+    /* indicatore dello stato schermo, sulla destra: compare con i pulsanti */
+    s_disp_pill = lv_obj_create(s_scr_home);
+    lv_obj_set_size(s_disp_pill, 84, 28);
+    lv_obj_align(s_disp_pill, LV_ALIGN_RIGHT_MID, -12, 0);
+    lv_obj_set_style_bg_color(s_disp_pill, lv_color_hex(COL_PANEL), 0);
+    lv_obj_set_style_bg_opa(s_disp_pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_disp_pill, 14, 0);
+    lv_obj_set_style_border_width(s_disp_pill, 0, 0);
+    lv_obj_set_style_pad_all(s_disp_pill, 0, 0);
+    lv_obj_remove_flag(s_disp_pill, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(s_disp_pill, LV_OBJ_FLAG_CLICKABLE);
+    s_ico_disp = make_label(s_disp_pill, &rv_icons_16, COL_DIM, LV_ALIGN_LEFT_MID, 10, 0, RV_SYMBOL_MOON);
+    s_lbl_disp = make_label(s_disp_pill, &rv_font_14, COL_DIM, LV_ALIGN_LEFT_MID, 32, 0, rv_str.disp_auto);
+    lv_obj_add_flag(s_disp_pill, LV_OBJ_FLAG_HIDDEN);
 
     home_buttons_show(false);
 

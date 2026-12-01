@@ -68,7 +68,7 @@ static lv_obj_t *s_sw_flip, *s_lbl_flip_state;
 /* home */
 static lv_obj_t *s_lbl_time, *s_lbl_date, *s_lbl_env, *s_lbl_next, *s_lbl_bell_row;
 static lv_obj_t *s_wx_box, *s_ico_wx, *s_lbl_wx, *s_lbl_wxmin;
-static lv_obj_t *s_disp_pill, *s_ico_disp, *s_lbl_disp;
+static lv_obj_t *s_disp_pill, *s_ico_disp;
 static void disp_pill_update(void);
 static lv_obj_t *s_scr_citylist, *s_citylist;
 static lv_obj_t *s_scr_weather, *s_wx_icon, *s_wx_temp, *s_wx_cond, *s_wx_minmax, *s_wx_updated, *s_wx_city;
@@ -415,10 +415,9 @@ static void on_home_settings(lv_event_t *e)
  *  Il doppio tocco/colpo cambia lo stato, quindi va riletto a ogni cambio. */
 static void disp_pill_update(void)
 {
-    if (!s_ico_disp || !s_lbl_disp) return;
+    if (!s_ico_disp) return;
     const bool always = (rv_display_mode() == RV_DISPLAY_ALWAYS);
     lv_label_set_text(s_ico_disp, always ? RV_SYMBOL_SUN : RV_SYMBOL_MOON);
-    lv_label_set_text(s_lbl_disp, always ? rv_str.disp_fixed : rv_str.disp_auto);
     lv_obj_set_style_text_color(s_ico_disp, lv_color_hex(always ? 0xFFC94A : COL_DIM), 0);
 }
 
@@ -517,17 +516,16 @@ static void build_home(void)
 
     /* indicatore dello stato schermo, sulla destra: compare con i pulsanti */
     s_disp_pill = lv_obj_create(s_scr_home);
-    lv_obj_set_size(s_disp_pill, 84, 28);
+    lv_obj_set_size(s_disp_pill, 30, 30);
     lv_obj_align(s_disp_pill, LV_ALIGN_RIGHT_MID, -12, 0);
     lv_obj_set_style_bg_color(s_disp_pill, lv_color_hex(COL_PANEL), 0);
     lv_obj_set_style_bg_opa(s_disp_pill, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(s_disp_pill, 14, 0);
+    lv_obj_set_style_radius(s_disp_pill, 15, 0);
     lv_obj_set_style_border_width(s_disp_pill, 0, 0);
     lv_obj_set_style_pad_all(s_disp_pill, 0, 0);
     lv_obj_remove_flag(s_disp_pill, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(s_disp_pill, LV_OBJ_FLAG_CLICKABLE);
-    s_ico_disp = make_label(s_disp_pill, &rv_icons_16, COL_DIM, LV_ALIGN_LEFT_MID, 10, 0, RV_SYMBOL_MOON);
-    s_lbl_disp = make_label(s_disp_pill, &rv_font_14, COL_DIM, LV_ALIGN_LEFT_MID, 32, 0, rv_str.disp_auto);
+    s_ico_disp = make_label(s_disp_pill, &rv_icons_16, COL_DIM, LV_ALIGN_CENTER, 0, 0, RV_SYMBOL_MOON);
     lv_obj_add_flag(s_disp_pill, LV_OBJ_FLAG_HIDDEN);
 
     home_buttons_show(false);

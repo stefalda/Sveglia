@@ -92,6 +92,7 @@ typedef struct {
     const char *knock_sens;
     const char *knock_hint;
     const char *knock_off;
+    const char *knock_use;
     const char *ramp_duration;
     const char *brightness_day;
     const char *brightness_day_short;

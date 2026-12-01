@@ -86,6 +86,7 @@ const rv_strings_t rv_str = {
     .knock_sens = "Sensibilità colpi",
     .knock_hint = "batti sul mobile: il picco appare a destra",
     .knock_off = "spento",
+    .knock_use = "usa picco",
     .ramp_duration = "Rampa volume",
     .brightness_day = "Luminosità giorno",
     .brightness_day_short = "Lum. giorno",

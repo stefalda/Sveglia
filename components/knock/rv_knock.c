@@ -13,9 +13,10 @@
 
 static const char *TAG = "rv_knock";
 
-/* 250 Hz: il QMI8658 gira a 500 Hz e un colpo dura 10-15 ms; a 100 Hz si
- * rischiava di campionarne solo i bordi (era la ragione dei picchi "assenti"). */
-#define POLL_MS 4
+/* 100 Hz: la coda di risonanza di un colpo sul mobile dura 100-190 ms, quindi
+ * 10-19 campioni. A 250 Hz il polling I2C disturbava le sequenze di init del
+ * touch (errori "bus is still busy" all'avvio). */
+#define POLL_MS 10
 /* Traccia diagnostica: picco per secondo e singole deviazioni sopra TRACE_TRH.
  * Da mettere a 0 quando la soglia è tarata. */
 #define KNOCK_TRACE 0
@@ -27,8 +28,7 @@ static uint32_t s_trace_n;
 #endif
 #define REFRACTORY_MS 120
 #define DOUBLE_MS 650
-#define ISOLATION_MS 2500
-#define SINGLE_DELAY_MS DOUBLE_MS
+#define ISOLATION_MS 700 /* fra due sequenze di colpi */
 /* Il driver restituisce g (|a| a riposo = 1.00, verificato sul campo).
  * Un colpo sul comodino dà frazioni di g; tastiera e musica molto meno. */
 /* Soglia in centesimi di g, dalle impostazioni (0 = gesti disattivati).
@@ -46,7 +46,7 @@ static float s_last_dev;
 static uint32_t s_event_ms;
 static uint32_t s_first_ms;
 static uint32_t s_last_any_ms;
-static int s_count;
+static bool s_double_sent;
 
 static uint32_t now_ms(void)
 {
@@ -108,35 +108,25 @@ static void knock_task(void *arg)
             s_event_ms = now;
             s_last_dev = dev;
 
-            const bool starting = (s_count == 0);
             const uint32_t since_last = (s_last_any_ms == 0) ? UINT32_MAX : (now - s_last_any_ms);
-            const bool isolated = since_last >= ISOLATION_MS;
             s_last_any_ms = now;
 
-            if (starting && !isolated) {
-                ESP_LOGI(TAG, "colpo ignorato: sequenza ravvicinata (%u ms)", (unsigned)since_last);
-            } else {
-                const bool is_second = (s_count > 0) && ((now - s_first_ms) <= DOUBLE_MS);
-                ESP_LOGI(TAG, "colpo: deviazione %.3f g (fondo %.3f g, soglia %.3f g)%s", (double)dev,
-                         (double)s_base, (double)thr,
-                         is_second ? " -> doppio" : "");
-                if (is_second) {
-                    s_count = 0;
-                    if (s_cb) s_cb(2);
-                } else {
-                    s_count = 1;
-                    s_first_ms = now;
-                }
+            if (since_last >= ISOLATION_MS) {
+                /* primo colpo della sequenza: si accende SUBITO (niente attesa) */
+                s_first_ms = now;
+                s_double_sent = false;
+                ESP_LOGI(TAG, "colpo: deviazione %.3f g (fondo %.3f g, soglia %.3f g)", (double)dev,
+                         (double)s_base, (double)thr);
+                if (s_cb) s_cb(1);
+            } else if (!s_double_sent && (now - s_first_ms) <= DOUBLE_MS) {
+                s_double_sent = true;
+                ESP_LOGI(TAG, "colpo: deviazione %.3f g -> doppio (%u ms)", (double)dev,
+                         (unsigned)(now - s_first_ms));
+                if (s_cb) s_cb(2);
             }
         } else if (dev < thr) {
             /* baseline lenta: non viene trascinata da un colpo */
             s_base += (mag - s_base) / (float)BASE_TAU;
-        }
-
-        /* colpo singolo emesso solo a finestra doppio scaduta */
-        if (s_count == 1 && (now - s_first_ms) > SINGLE_DELAY_MS) {
-            s_count = 0;
-            if (s_cb) s_cb(1);
         }
 
         vTaskDelay(pdMS_TO_TICKS(POLL_MS));
@@ -162,7 +152,7 @@ esp_err_t rv_knock_init(void)
 
     if (xTaskCreateWithCaps(knock_task, "rv_knock", 3072, NULL, 3, NULL, MALLOC_CAP_SPIRAM) != pdPASS) return ESP_ERR_NO_MEM;
     s_running = true;
-    ESP_LOGI(TAG, "colpi: sorveglianza attiva a 250 Hz (gesti %s)", rv_settings_ptr()->knock_thr_cg ? "attivi" : "spenti");
+    ESP_LOGI(TAG, "colpi: sorveglianza attiva a 100 Hz (gesti %s)", rv_settings_ptr()->knock_thr_cg ? "attivi" : "spenti");
     return ESP_OK;
 }
 

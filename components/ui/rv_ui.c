@@ -323,6 +323,7 @@ static void on_knock(int knocks)
 static bool s_pressed_prev;
 static uint32_t s_press_start_ms;
 static uint32_t s_last_tap_ms;
+static uint32_t s_knock_wake_ms; /* ultimo risveglio via colpo */
 
 static void tap_poll_cb(lv_timer_t *t)
 {
@@ -334,17 +335,22 @@ static void tap_poll_cb(lv_timer_t *t)
         s_pending_knock = 0;
         const rv_display_mode_t before = rv_display_mode();
         if (knocks >= 2) {
-            const bool allowed = !rv_display_is_on() || (lv_screen_active() == s_scr_home);
+            /* Con soglie basse i falsi positivi sono frequenti: un doppio colpo
+             * mette "fisso" solo se lo schermo era già acceso sulla home e non
+             * è appena stato svegliato da un colpo (altrimenti resta un risveglio). */
+            const bool fresh_wake = (s_knock_wake_ms != 0) && (lv_tick_get() - s_knock_wake_ms < 1200);
+            const bool allowed = rv_display_is_on() && (lv_screen_active() == s_scr_home) && !fresh_wake;
             if (allowed) {
                 rv_display_double_tap();
                 disp_pill_update();
                 ESP_LOGI(TAG, "colpo doppio: %s -> %s", display_mode_name(before),
                          display_mode_name(rv_display_mode()));
             } else {
-                ESP_LOGI(TAG, "colpo doppio ignorato (schermata di impostazione)");
+                ESP_LOGI(TAG, "colpo doppio ignorato (schermo spento o appena svegliato)");
             }
         } else {
             rv_display_tap();
+            s_knock_wake_ms = lv_tick_get() ? lv_tick_get() : 1;
             ESP_LOGI(TAG, "colpo singolo: %s -> %s", display_mode_name(before),
                      display_mode_name(rv_display_mode()));
         }
@@ -1827,7 +1833,7 @@ static void build_sensors(void)
  * campo: rumore di fondo 0,002 g, colpi sull'enclosure 0,04-0,09 g → 0,020 g è
  * il compromesso; colpi sul tavolo a 20 cm arrivano a 0,01 g e richiedono
  * un accoppiamento meccanico migliore (piedini rigidi / enclosure stampata). */
-static const uint16_t s_knock_steps[] = {0, 10, 15, 20, 30, 40, 60, 80, 120, 200};
+static const uint16_t s_knock_steps[] = {0, 4, 5, 6, 8, 10, 12, 15, 20, 30, 40, 60, 80, 120, 200};
 #define KNOCK_STEPS ((int)(sizeof(s_knock_steps) / sizeof(s_knock_steps[0])))
 
 static int knock_step_index(uint16_t cg)
@@ -1864,10 +1870,40 @@ static void on_knock_thr_step(lv_event_t *e)
     ESP_LOGI(TAG, "soglia colpi: %.3f g", (double)s_knock_steps[idx] / 100.0);
 }
 
+static float s_knock_seen_peak;   /* picco massimo visto di recente */
+static uint32_t s_knock_seen_ms;
+
+/** Imposta la soglia a metà del picco appena battuto (un tocco invece di dieci). */
+static void on_knock_use_peak(lv_event_t *e)
+{
+    (void)e;
+    if (s_knock_seen_peak <= 0.0f) return;
+    /* 0.6 del picco: con un tap leggero (0.010 g) dà 0.006 g, la soglia che il
+     * test sul campo ha indicato come buon compromesso. */
+    const uint16_t cg = (uint16_t)(s_knock_seen_peak * 60.0f);
+    int idx = knock_step_index(cg);
+    if (s_knock_steps[idx] == 0) idx = 1; /* mai 0 qui: "usa picco" deve attivare */
+    rv_settings_t st;
+    rv_settings_get(&st);
+    st.knock_thr_cg = s_knock_steps[idx];
+    (void)rv_settings_save(&st);
+    knock_thr_refresh();
+    ESP_LOGI(TAG, "soglia colpi da picco %.3f g: %.3f g", (double)s_knock_seen_peak,
+             (double)s_knock_steps[idx] / 100.0);
+}
+
 static void update_display_screen(void)
 {
     const float peak = rv_knock_peak_take();
     char buf[32];
+    if (peak > s_knock_seen_peak || (lv_tick_get() - s_knock_seen_ms) > 15000) {
+        if (peak > 0.0f) {
+            s_knock_seen_peak = peak;
+            s_knock_seen_ms = lv_tick_get();
+        } else if ((lv_tick_get() - s_knock_seen_ms) > 15000) {
+            s_knock_seen_peak = 0.0f;
+        }
+    }
     if (peak > 0.0f) {
         snprintf(buf, sizeof(buf), "picco %.3f g", (double)peak);
         lv_label_set_text(s_lbl_knock_peak, buf);
@@ -1933,10 +1969,12 @@ static void build_display(void)
     make_label(s_scr_display, &rv_font_14, COL_TEXT, LV_ALIGN_TOP_LEFT, 16, 160, rv_str.knock_sens);
     lv_obj_t *minus = make_button(s_scr_display, "-", 34, 30, COL_PANEL_HI, on_knock_thr_step, (void *)(intptr_t)-1);
     lv_obj_align(minus, LV_ALIGN_TOP_LEFT, 16, 180);
-    s_lbl_knock_thr = make_label(s_scr_display, &rv_font_16, COL_TEXT, LV_ALIGN_TOP_LEFT, 58, 184, "-");
+    s_lbl_knock_thr = make_label(s_scr_display, &rv_font_16, COL_TEXT, LV_ALIGN_TOP_LEFT, 54, 184, "-");
     lv_obj_t *plus = make_button(s_scr_display, "+", 34, 30, COL_PANEL_HI, on_knock_thr_step, (void *)(intptr_t)+1);
-    lv_obj_align(plus, LV_ALIGN_TOP_LEFT, 122, 180);
-    s_lbl_knock_peak = make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_RIGHT, -16, 186, "picco --");
+    lv_obj_align(plus, LV_ALIGN_TOP_LEFT, 108, 180);
+    lv_obj_t *use = make_button(s_scr_display, rv_str.knock_use, 62, 30, COL_ACCENT, on_knock_use_peak, NULL);
+    lv_obj_align(use, LV_ALIGN_TOP_LEFT, 150, 180);
+    s_lbl_knock_peak = make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_RIGHT, -14, 218, "picco --");
     make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 216, rv_str.knock_hint);
     flip_refresh();
     knock_thr_refresh();

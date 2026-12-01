@@ -589,9 +589,11 @@ Il repository Waveshare riporta esempi verificati con ESP-IDF 5.5.5 e 6.1; per r
 
 ### Cosa manca
 
-1. **Enclosure: dati fisici bloccanti** — diametro altoparlante (ora ipotizzato Ø28×6 mm)
-   e posizione del LED rosso (per la tasca parasole interna). Poi: stampa della piastra di
-   prova per validare finestra e fori M2.5, stampa definitiva e montaggio.
+1. **Enclosure stampata: RINVIATA** (decisione del 1/12: per ora si usa la scatola di
+   cartone provvisoria, che funziona). Quando si riprende servono: diametro altoparlante
+   (oggi ipotizzato Ø28×6 mm) e posizione del LED rosso per la tasca parasole interna, poi
+   stampa della piastra di prova per validare finestra e fori M2.5, stampa definitiva e
+   montaggio. Solo dopo il montaggio ha senso ritarare i colpi (punto 2).
 2. **Ritaratura dei colpi con l'enclosure stampata**: l'accoppiamento rigido alza i picchi,
    quindi la soglia (oggi 0,005–0,010 g) andrà rialzata guardando il valore "picco".
 3. **Rientro delle calibrazioni personali** perse nei reset: luminosità giorno/notte,

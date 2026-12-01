@@ -54,8 +54,6 @@ static const char *TAG = "rv_ui";
 #define RV_SYMBOL_GEAR "\xEF\x80\x93"
 /* Freccia indietro (Font Awesome arrow-left, 0xF060). */
 #define RV_SYMBOL_BACK "\xEF\x81\xA0"
-/* Nuvola (Font Awesome cloud, 0xF0C2): pulsante meteo */
-#define RV_SYMBOL_WX "\xEF\x83\x82"
 /* Sole (0xF185) e luna (0xF186): indicatore dello stato dello schermo */
 #define RV_SYMBOL_SUN "\xEF\x86\x85"
 #define RV_SYMBOL_MOON "\xEF\x86\x86"
@@ -96,7 +94,6 @@ static lv_obj_t *s_ta_ssid, *s_ta_pass, *s_kb, *s_lbl_wifi_status;
 static lv_obj_t *s_scr_wifilist, *s_wifilist;
 static rv_net_ap_t s_scan_result[RV_NET_SCAN_MAX];
 static int s_scan_count;
-static bool s_knock_thr_dirty;
 /* test audio */
 static lv_obj_t *s_lbl_at_state, *s_lbl_at_numbers, *s_lbl_at_result;
 /* sensori */

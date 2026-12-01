@@ -233,6 +233,9 @@ static void settings_defaults(rv_settings_t *s)
     /* 0 = gesti da colpo disattivati: con la board appesa al cavo non c'e'
      * accoppiamento meccanico. Si attiva quando l'enclosure e' montata. */
     s->knock_thr_cg = 0;
+    /* 10 milli-g = 0,010 g: valore di partenza ragionevole con l'enclosure
+     * montata; sopra i tap sul mobile non arrivano, sotto arriva il rumore. */
+    s->knock_thr_mg = 10;
     s->auto_off_night = true;
     s->ring_timeout_s = RV_DEFAULT_RING_TIMEOUT_S;
     s->retry_delay_s = RV_DEFAULT_RETRY_DELAY_S;
@@ -277,6 +280,7 @@ esp_err_t rv_settings_validate(const rv_settings_t *s)
     if (s->temp_corr_max_dc < -100 || s->temp_corr_max_dc > 100) return ESP_ERR_INVALID_ARG;
     if (s->touch_flags & 0xF8) return ESP_ERR_INVALID_ARG;
     if (s->knock_thr_cg > 200) return ESP_ERR_INVALID_ARG;
+    if (s->knock_thr_mg > 2000) return ESP_ERR_INVALID_ARG;
     if (s->ring_timeout_s < 20 || s->ring_timeout_s > 300) return ESP_ERR_INVALID_ARG;
     if (s->retry_delay_s < 60 || s->retry_delay_s > 1800) return ESP_ERR_INVALID_ARG;
     if (s->wifi_ssid[RV_SSID_LEN] != '\0') return ESP_ERR_INVALID_ARG;
@@ -579,6 +583,7 @@ enum {
     F_WX_EN,
     F_WX_CITY,
     F_WX_REFRESH,
+    F_KNOCK_MG, /* soglia colpi in milli-g (sostituisce F_KNOCK, in centesimi) */
 };
 
 static void tlv_put(uint8_t *buf, size_t cap, size_t *pos, uint8_t id, const void *data, uint8_t len)
@@ -611,7 +616,7 @@ static size_t settings_encode(const rv_settings_t *s, uint8_t *buf, size_t cap)
     tlv_put(buf, cap, &pos, F_CORR_MIN, &s->temp_corr_min_dc, 1);
     tlv_put(buf, cap, &pos, F_CORR_MAX, &s->temp_corr_max_dc, 1);
     tlv_put(buf, cap, &pos, F_TOUCH, &s->touch_flags, 1);
-    tlv_put(buf, cap, &pos, F_KNOCK, &s->knock_thr_cg, sizeof(s->knock_thr_cg));
+    tlv_put(buf, cap, &pos, F_KNOCK_MG, &s->knock_thr_mg, sizeof(s->knock_thr_mg));
     tlv_put(buf, cap, &pos, F_AUTO_OFF, &s->auto_off_night, 1);
     tlv_put(buf, cap, &pos, F_RING, &s->ring_timeout_s, sizeof(s->ring_timeout_s));
     tlv_put(buf, cap, &pos, F_RETRY, &s->retry_delay_s, sizeof(s->retry_delay_s));
@@ -689,6 +694,9 @@ static void settings_decode(rv_settings_t *s, const uint8_t *buf, size_t len)
             break;
         case F_KNOCK:
             if (sz == sizeof(s->knock_thr_cg)) memcpy(&s->knock_thr_cg, d, sz);
+            break;
+        case F_KNOCK_MG:
+            if (sz == sizeof(s->knock_thr_mg)) memcpy(&s->knock_thr_mg, d, sz);
             break;
         case F_AUTO_OFF:
             if (sz == 1) s->auto_off_night = d[0] != 0;

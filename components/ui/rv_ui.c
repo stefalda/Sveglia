@@ -1829,11 +1829,12 @@ static void build_sensors(void)
 
 /* ---------------------------------------------------------------- schermo */
 
-/* Sensibilità colpi: valori in centesimi di g (0 = gesti spenti). Dal test sul
- * campo: rumore di fondo 0,002 g, colpi sull'enclosure 0,04-0,09 g → 0,020 g è
- * il compromesso; colpi sul tavolo a 20 cm arrivano a 0,01 g e richiedono
- * un accoppiamento meccanico migliore (piedini rigidi / enclosure stampata). */
-static const uint16_t s_knock_steps[] = {0, 4, 5, 6, 8, 10, 12, 15, 20, 30, 40, 60, 80, 120, 200};
+/* Sensibilità colpi in milli-g (0 = gesti spenti). Misure sul campo con
+ * l'enclosure di cartone: rumore di fondo 0,001-0,003 g; tap leggeri sul tavolo
+ * 0,004-0,007 g; colpi sul coperchio 0,011-0,05 g. Con l'enclosure stampata
+ * l'accoppiamento migliora e questi valori saliranno. */
+/* milli-g: 0 = spento, 3 = 0,003 g ... 1000 = 1,000 g */
+static const uint16_t s_knock_steps[] = {0, 3, 4, 5, 6, 8, 10, 12, 15, 20, 30, 50, 80, 120, 200, 500, 1000};
 #define KNOCK_STEPS ((int)(sizeof(s_knock_steps) / sizeof(s_knock_steps[0])))
 
 static int knock_step_index(uint16_t cg)
@@ -1848,26 +1849,26 @@ static int knock_step_index(uint16_t cg)
 static void knock_thr_refresh(void)
 {
     if (!s_lbl_knock_thr) return;
-    const uint16_t cg = rv_settings_ptr()->knock_thr_cg;
+    const uint16_t mg = rv_settings_ptr()->knock_thr_mg;
     char buf[24];
-    if (cg == 0) snprintf(buf, sizeof(buf), "%s", rv_str.knock_off);
-    else snprintf(buf, sizeof(buf), "%.3f g", (double)cg / 100.0);
+    if (mg == 0) snprintf(buf, sizeof(buf), "%s", rv_str.knock_off);
+    else snprintf(buf, sizeof(buf), "%.3f g", (double)mg / 1000.0);
     lv_label_set_text(s_lbl_knock_thr, buf);
 }
 
 static void on_knock_thr_step(lv_event_t *e)
 {
     const int dir = (int)(intptr_t)lv_event_get_user_data(e);
-    int idx = knock_step_index(rv_settings_ptr()->knock_thr_cg) + dir;
+    int idx = knock_step_index(rv_settings_ptr()->knock_thr_mg) + dir;
     if (idx < 0) idx = 0;
     if (idx >= KNOCK_STEPS) idx = KNOCK_STEPS - 1;
 
     rv_settings_t st;
     rv_settings_get(&st);
-    st.knock_thr_cg = s_knock_steps[idx];
+    st.knock_thr_mg = s_knock_steps[idx];
     (void)rv_settings_save(&st);
     knock_thr_refresh();
-    ESP_LOGI(TAG, "soglia colpi: %.3f g", (double)s_knock_steps[idx] / 100.0);
+    ESP_LOGI(TAG, "soglia colpi: %.3f g", (double)s_knock_steps[idx] / 1000.0);
 }
 
 static float s_knock_seen_peak;   /* picco massimo visto di recente */
@@ -1881,18 +1882,18 @@ static void on_knock_use_peak(lv_event_t *e)
         ESP_LOGW(TAG, "usa picco: nessun picco misurato (batti prima sul mobile)");
         return;
     }
-    /* 0.6 del picco: con un tap leggero (0.010 g) dà 0.006 g, la soglia che il
-     * test sul campo ha indicato come buon compromesso. */
-    const uint16_t cg = (uint16_t)(s_knock_seen_peak * 60.0f);
-    int idx = knock_step_index(cg);
+    /* Metà del picco in milli-g: un tap da 0,010 g dà 0,005 g. */
+    uint16_t mg = (uint16_t)(s_knock_seen_peak * 500.0f + 0.5f);
+    if (mg < 3) mg = 3;
+    int idx = knock_step_index(mg);
     if (s_knock_steps[idx] == 0) idx = 1; /* mai 0 qui: "usa picco" deve attivare */
     rv_settings_t st;
     rv_settings_get(&st);
-    st.knock_thr_cg = s_knock_steps[idx];
+    st.knock_thr_mg = s_knock_steps[idx];
     (void)rv_settings_save(&st);
     knock_thr_refresh();
     ESP_LOGI(TAG, "soglia colpi da picco %.3f g: %.3f g", (double)s_knock_seen_peak,
-             (double)s_knock_steps[idx] / 100.0);
+             (double)s_knock_steps[idx] / 1000.0);
 }
 
 static void update_display_screen(void)
@@ -1917,7 +1918,7 @@ static void update_display_screen(void)
     else snprintf(buf, sizeof(buf), "picco --");
     lv_label_set_text(s_lbl_knock_peak, buf);
 
-    const bool over = (s_knock_seen_peak * 100.0f) >= (float)rv_settings_ptr()->knock_thr_cg;
+    const bool over = (s_knock_seen_peak * 1000.0f) >= (float)rv_settings_ptr()->knock_thr_mg;
     lv_obj_set_style_text_color(s_lbl_knock_peak, lv_color_hex(over ? COL_OK : COL_DIM), 0);
 }
 

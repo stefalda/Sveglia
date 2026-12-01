@@ -65,7 +65,8 @@ typedef struct {
     /* Soglia dei gesti da colpo (accelerometro), in centesimi di g.
      * Dipende dall'accoppiamento meccanico: va tarata con l'enclosure montata.
      * 0 = gesti disattivati. */
-    uint16_t knock_thr_cg;
+    uint16_t knock_thr_cg; /* DEPRECATO: in centesimi di g, sostituito da knock_thr_mg */
+    uint16_t knock_thr_mg; /* soglia colpi in MILLI-g (0 = gesti disattivati) */
 
     /* Di notte lo schermo resta spento (si accende al tocco per 10 s); di giorno
      * resta sempre acceso. È lo stato di partenza, non un vincolo: il doppio tocco

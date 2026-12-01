@@ -36,6 +36,9 @@ static uint32_t s_trace_n;
  * basta battere sul piano e leggere i picchi nel log per sceglierla. */
 #define BASE_TAU 200   /* campioni per la baseline (~2 s) */
 
+/* Forzatura della soglia in MILLI-g (0 = usa le impostazioni). */
+#define KNOCK_THR_FORCE_MG 0
+
 static volatile rv_knock_cb_t s_cb;
 static volatile bool s_running;
 static float s_base;
@@ -75,8 +78,12 @@ static void knock_task(void *arg)
         }
 
         const float dev = fabsf(mag - s_base);
-        const uint16_t thr_cg = rv_settings_ptr()->knock_thr_cg;
-        const float thr = (float)thr_cg / 100.0f;
+#if KNOCK_THR_FORCE_MG
+        const uint16_t thr_mg = KNOCK_THR_FORCE_MG;
+#else
+        const uint16_t thr_mg = rv_settings_ptr()->knock_thr_mg;
+#endif
+        const float thr = (float)thr_mg / 1000.0f; /* milli-g -> g */
 
         if (dev > s_peak_dev) s_peak_dev = dev;
         if (dev > s_ui_peak) s_ui_peak = dev;
@@ -100,7 +107,7 @@ static void knock_task(void *arg)
         }
 #endif
 
-        if (thr_cg == 0) { /* gesti spenti: solo sorveglianza, niente eventi */
+        if (thr_mg == 0) { /* gesti spenti: solo sorveglianza, niente eventi */
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
         }
@@ -152,7 +159,7 @@ esp_err_t rv_knock_init(void)
 
     if (xTaskCreateWithCaps(knock_task, "rv_knock", 3072, NULL, 3, NULL, MALLOC_CAP_SPIRAM) != pdPASS) return ESP_ERR_NO_MEM;
     s_running = true;
-    ESP_LOGI(TAG, "colpi: sorveglianza attiva a 100 Hz (gesti %s)", rv_settings_ptr()->knock_thr_cg ? "attivi" : "spenti");
+    ESP_LOGI(TAG, "colpi: sorveglianza attiva a 100 Hz (gesti %s)", rv_settings_ptr()->knock_thr_mg ? "attivi" : "spenti");
     return ESP_OK;
 }
 

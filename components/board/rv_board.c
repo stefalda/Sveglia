@@ -45,7 +45,9 @@ static const char *TAG = "rv_board";
 static bsp_init_status_t s_status;
 
 static volatile int s_applied = -1;
-static volatile int s_disp_mode = RV_DISPLAY_ALWAYS;
+/* stato iniziale "auto": spento, si accende per 10 s al tocco. Lo schermo
+ * resta acceso solo se lo si chiede col doppio tocco ("fisso"). */
+static volatile int s_disp_mode = RV_DISPLAY_ALWAYS; /* allineato al primo giro task */
 static volatile uint64_t s_deadline_us; /* valido in RV_DISPLAY_TIMED */
 static int s_last_night = -1;           /* -1 = non ancora valutato */
 
@@ -376,19 +378,21 @@ static void brightness_task(void *arg)
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(RAMP_PERIOD_MS));
 
-        /* Con "spegnimento notturno" lo stato di partenza è: spento di notte,
-         * sempre acceso di giorno. Il doppio tocco resta sempre possibile. */
+        /* Con "spegnimento notturno" lo stato di partenza è "auto" sia di notte sia
+         * di giorno: schermo spento, si accende 10 s al tocco. Al confine giorno/notte
+         * una scelta manuale ("fisso") viene annullata e si torna a "auto".
+         * Il doppio tocco resta sempre possibile. */
         const int night = rv_board_night_mode_active() ? 1 : 0;
         if (night != s_last_night) {
             const bool first = (s_last_night < 0);
             s_last_night = night;
             if (rv_settings_ptr()->auto_off_night) {
-                s_disp_mode = night ? RV_DISPLAY_OFF : RV_DISPLAY_ALWAYS;
+                s_disp_mode = RV_DISPLAY_OFF;
                 s_deadline_us = 0;
-                ESP_LOGI(TAG, "%s: schermo %s", night ? "notte" : "giorno",
-                         night ? "spento (si accende al tocco)" : "sempre acceso");
+                ESP_LOGI(TAG, "%s: schermo spento (auto: si accende al tocco)%s",
+                         night ? "notte" : "giorno", first ? " [primo giro]" : "");
             } else if (!first) {
-                ESP_LOGI(TAG, "%s: spegnimento notturno disattivato", night ? "notte" : "giorno");
+                ESP_LOGI(TAG, "%s: spegnimento automatico disattivato", night ? "notte" : "giorno");
             }
         }
 

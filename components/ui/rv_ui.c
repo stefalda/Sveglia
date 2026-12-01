@@ -1877,7 +1877,10 @@ static uint32_t s_knock_seen_ms;
 static void on_knock_use_peak(lv_event_t *e)
 {
     (void)e;
-    if (s_knock_seen_peak <= 0.0f) return;
+    if (s_knock_seen_peak <= 0.0f) {
+        ESP_LOGW(TAG, "usa picco: nessun picco misurato (batti prima sul mobile)");
+        return;
+    }
     /* 0.6 del picco: con un tap leggero (0.010 g) dà 0.006 g, la soglia che il
      * test sul campo ha indicato come buon compromesso. */
     const uint16_t cg = (uint16_t)(s_knock_seen_peak * 60.0f);
@@ -1894,22 +1897,28 @@ static void on_knock_use_peak(lv_event_t *e)
 
 static void update_display_screen(void)
 {
-    const float peak = rv_knock_peak_take();
+    /* Il picco da mostrare è il MASSIMO recente (20 s), non quello dell'ultimo
+     * secondo: altrimenti un tap forte (verde) veniva sovrascritto dopo un
+     * secondo dal rumore di fondo e sembrava "sparire". */
+    const float inst = rv_knock_peak_take();
+    const uint32_t now = lv_tick_get();
+
+    if (inst > s_knock_seen_peak) {
+        s_knock_seen_peak = inst;
+        s_knock_seen_ms = now;
+    }
+    if (s_knock_seen_ms != 0 && (now - s_knock_seen_ms) > 20000) {
+        s_knock_seen_peak = 0.0f;
+        s_knock_seen_ms = 0;
+    }
+
     char buf[32];
-    if (peak > s_knock_seen_peak || (lv_tick_get() - s_knock_seen_ms) > 15000) {
-        if (peak > 0.0f) {
-            s_knock_seen_peak = peak;
-            s_knock_seen_ms = lv_tick_get();
-        } else if ((lv_tick_get() - s_knock_seen_ms) > 15000) {
-            s_knock_seen_peak = 0.0f;
-        }
-    }
-    if (peak > 0.0f) {
-        snprintf(buf, sizeof(buf), "picco %.3f g", (double)peak);
-        lv_label_set_text(s_lbl_knock_peak, buf);
-        lv_obj_set_style_text_color(s_lbl_knock_peak,
-                                   lv_color_hex(peak >= rv_settings_ptr()->knock_thr_cg / 100.0f ? COL_OK : COL_DIM), 0);
-    }
+    if (s_knock_seen_peak > 0.0f) snprintf(buf, sizeof(buf), "picco %.3f g", (double)s_knock_seen_peak);
+    else snprintf(buf, sizeof(buf), "picco --");
+    lv_label_set_text(s_lbl_knock_peak, buf);
+
+    const bool over = (s_knock_seen_peak * 100.0f) >= (float)rv_settings_ptr()->knock_thr_cg;
+    lv_obj_set_style_text_color(s_lbl_knock_peak, lv_color_hex(over ? COL_OK : COL_DIM), 0);
 }
 
 static void flip_refresh(void)
@@ -1966,16 +1975,16 @@ static void build_display(void)
 
     make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 140, rv_str.flip_hint);
 
-    make_label(s_scr_display, &rv_font_14, COL_TEXT, LV_ALIGN_TOP_LEFT, 16, 160, rv_str.knock_sens);
-    lv_obj_t *minus = make_button(s_scr_display, "-", 34, 30, COL_PANEL_HI, on_knock_thr_step, (void *)(intptr_t)-1);
-    lv_obj_align(minus, LV_ALIGN_TOP_LEFT, 16, 180);
-    s_lbl_knock_thr = make_label(s_scr_display, &rv_font_16, COL_TEXT, LV_ALIGN_TOP_LEFT, 54, 184, "-");
-    lv_obj_t *plus = make_button(s_scr_display, "+", 34, 30, COL_PANEL_HI, on_knock_thr_step, (void *)(intptr_t)+1);
-    lv_obj_align(plus, LV_ALIGN_TOP_LEFT, 108, 180);
-    lv_obj_t *use = make_button(s_scr_display, rv_str.knock_use, 62, 30, COL_ACCENT, on_knock_use_peak, NULL);
-    lv_obj_align(use, LV_ALIGN_TOP_LEFT, 150, 180);
-    s_lbl_knock_peak = make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_RIGHT, -14, 218, "picco --");
-    make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 216, rv_str.knock_hint);
+    make_label(s_scr_display, &rv_font_14, COL_TEXT, LV_ALIGN_TOP_LEFT, 16, 156, rv_str.knock_sens);
+    s_lbl_knock_peak = make_label(s_scr_display, &rv_font_16, COL_DIM, LV_ALIGN_TOP_RIGHT, -14, 154, "picco --");
+    lv_obj_t *minus = make_button(s_scr_display, "-", 34, 32, COL_PANEL_HI, on_knock_thr_step, (void *)(intptr_t)-1);
+    lv_obj_align(minus, LV_ALIGN_TOP_LEFT, 16, 176);
+    s_lbl_knock_thr = make_label(s_scr_display, &rv_font_16, COL_TEXT, LV_ALIGN_TOP_LEFT, 56, 182, "-");
+    lv_obj_t *plus = make_button(s_scr_display, "+", 34, 32, COL_PANEL_HI, on_knock_thr_step, (void *)(intptr_t)+1);
+    lv_obj_align(plus, LV_ALIGN_TOP_LEFT, 122, 176);
+    lv_obj_t *use = make_button(s_scr_display, rv_str.knock_use, 68, 32, COL_ACCENT, on_knock_use_peak, NULL);
+    lv_obj_align(use, LV_ALIGN_TOP_LEFT, 164, 176);
+    make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 214, rv_str.knock_hint);
     flip_refresh();
     knock_thr_refresh();
 }

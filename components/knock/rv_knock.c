@@ -26,7 +26,7 @@ static const char *TAG = "rv_knock";
 static float s_trace_peak;
 static uint32_t s_trace_n;
 #endif
-#define REFRACTORY_MS 120
+#define REFRACTORY_MS 200 /* un colpo dura ~150 ms di coda: sotto si contava due volte */
 #define DOUBLE_MS 650
 #define ISOLATION_MS 700 /* fra due sequenze di colpi */
 /* Il driver restituisce g (|a| a riposo = 1.00, verificato sul campo).

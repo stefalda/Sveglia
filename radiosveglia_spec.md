@@ -141,9 +141,18 @@ L'audio deve essere implementato solo dopo aver verificato il percorso hardware.
 - Modalità notturna con luminosità molto bassa, target iniziale 1–5% (da calibrare sul pannello).
 - Fascia oraria notturna configurabile **per giorno della settimana** (indice 0 = lunedì),
   default 22:00–08:00; consente di trattare diversamente il weekend (es. venerdì 23:00–09:00).
-- Spegnimento e accensione del display a gesti: **1 tocco** accende per 10 s,
-  **doppio tocco** porta a "sempre acceso" oppure spegne. Durante un allarme lo schermo
-  resta acceso e il primo tocco a schermo spento viene assorbito (non attiva pulsanti invisibili).
+- **Stato di riposo: schermo spento** (giorno e notte). Il display si accende a richiesta:
+  **1 tocco** oppure **1 colpo sul mobile** → acceso per 10 s; **doppio tocco** → passa a
+  "fisso" (resta acceso) se era acceso, altrimenti spegne. Durante un allarme lo schermo
+  resta acceso 120 s e il primo tocco a schermo spento viene assorbito (non attiva pulsanti
+  invisibili).
+- Un indicatore a destra (cerchio con sole giallo = "fisso", luna = "auto") compare insieme
+  ai pulsanti della home per mostrare se lo schermo resterà acceso o si spegnerà.
+- Al **confine giorno/notte** la modalità torna sempre ad "auto": una scelta manuale "fisso"
+  non sopravvive al passaggio (evita lo schermo acceso a sorpresa la mattina).
+- Il doppio **colpo** (accelerometro) mette "fisso" solo se lo schermo era già acceso sulla
+  home e non è appena stato svegliato da un colpo: con soglie basse i falsi positivi devono
+  poter fare danni limitati.
 - Regolazione automatica in base al BH1750, se installato.
 - Rampa di variazione della luminosità per evitare cambi bruschi.
 - Evitare che la retroilluminazione venga spenta completamente se ciò rende impossibile riattivare il pannello via touch/radar.
@@ -159,12 +168,22 @@ L'audio deve essere implementato solo dopo aver verificato il percorso hardware.
 - risveglio/illuminazione display quando viene rilevata presenza;
 - ritorno alla luminosità di riposo dopo un timeout configurabile.
 
-**Rumore:**
+**Gesti da colpo (accelerometro, implementati):**
 
-- requisito desiderato, ma subordinato alla disponibilità di un microfono compatibile.
-- Se la scheda non integra un microfono, non aggiungerlo obbligatoriamente all'MVP: documentare il modulo necessario e predisporre un'interfaccia astratta.
-- Non registrare né memorizzare audio. Per il semplice trigger usare eventualmente un livello RMS/energia audio locale, senza streaming o salvataggio.
-- Prevedere soglia, isteresi e cooldown per evitare falsi trigger.
+- Il microfono è stato **scartato**: non distingue i colpi sul tavolo dalla musica
+  (misurati 8 falsi positivi in 90 s). Si usa l'accelerometro QMI8658 integrato.
+- Misura: deviazione di `|a|` rispetto a una baseline lenta (~2 s), campionata a 100 Hz
+  (il sensore gira a 500 Hz; a 250 Hz il polling I²C disturbava l'init del touch).
+- Un colpo = un evento, con refrattario 200 ms (la coda di risonanza dura ~150 ms e senza
+  refrattario un colpo solo veniva contato come due). Due colpi entro 650 ms = doppio.
+- Soglia in **milli-g** (`knock_thr_mg`, passo minimo 0,001 g), tarabile dalla schermata
+  "Schermo" con −/+, più il pulsante "usa picco" (metà del picco misurato) e una lettura
+  del picco degli ultimi 20 s per tarare a vista.
+- Misure con enclosure di cartone: rumore di fondo 0,001–0,003 g; tap leggeri sul tavolo
+  0,004–0,007 g; colpi sul coperchio 0,011–0,05 g. Default 0,010 g.
+  Con l'enclosure stampata l'accoppiamento rigido alza questi valori: la taratura va rifatta.
+- Il task di sorveglianza gira sempre: a soglia 0 campiona a 10 Hz (baseline + picco per la
+  taratura) senza generare eventi.
 
 ### 3.5 Sensori ambientali
 
@@ -293,6 +312,23 @@ Responsabilità:
 - Gestire errori e timeout dei sensori senza crash o reboot continui.
 - Log seriale con livelli configurabili; non stampare dati inutili ad alta frequenza.
 
+### 5.4 Vincoli di memoria (sperimentati sul campo)
+
+La RAM interna è la risorsa critica (8 MB di PSRAM non aiutano se il driver richiede RAM
+interna). Regole acquisite a caro prezzo, da non violare:
+
+- i **buffer di disegno LVGL devono stare in RAM interna** (il driver SPI fa DMA): con i
+  buffer in PSRAM ogni disegno fallisce con `ESP_ERR_NO_MEM`;
+- l'altezza dei buffer **non sotto 20 righe**: a 12 l'adapter entra in loop nel task di
+  disegno e affama l'idle (watchdog ogni 5 s);
+- **stack dei task in PSRAM solo per i task "semplici"** (luminosità, orologio, sveglie,
+  watchdog touch, colpi). Chi tocca Wi-Fi o flash **non** può averlo: con la cache
+  disabilitata la PSRAM non è accessibile (watchdog hardware);
+- `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC` è necessario per il TLS del meteo, ma l'AES hardware
+  pretende un buffer DMA interno: si libera passando a **un solo** buffer di disegno
+  (`require_double_buffer = false`);
+- stato attuale: ~20 KB di heap interno libero con tutte le funzioni attive.
+
 ## 6. Modello dati
 
 Esempio concettuale, da adattare a NVS:
@@ -394,12 +430,21 @@ Deliverable: `docs/HARDWARE.md`.
 
 ## 8. Funzionalità successive (fuori MVP)
 
-### V1.1 — Meteo
+### V1.1 — Meteo (IMPLEMENTATA)
 
-- Previsioni tramite API online.
-- Temperatura esterna, condizioni e icone.
-- Cache dell'ultimo aggiornamento valido.
-- Gestione assenza rete e credenziali API.
+- Provider: **Open-Meteo**, gratuito e senza API key (nessuna credenziale da gestire).
+- Dati: temperatura attuale, codice WMO, min/max di oggi e **previsione a 4 giorni**
+  (`daily=temperature_2m_min,temperature_2m_max,weather_code`), fuso orario automatico.
+- 12 città predefinite (default **Torino**), selezionabili da una lista toccabile.
+- Home: icona della condizione + temperatura + min/max in basso al centro, **toccabile**
+  per aprire la pagina meteo. Icone colorate per condizione (sole giallo, pioggia azzurra,
+  neve bianca, nuvole grigie).
+- Pagina meteo: condizioni, min/max, orario dell'aggiornamento, città, "Aggiorna ora" e
+  colonna "prossimi giorni" con 3 giorni.
+- Cache dell'ultimo dato valido in NVS (comprese le previsioni): dopo un riavvio senza rete
+  la pagina mostra il dato precedente con il suo orario. Refresh ogni 30 min.
+- Richiesta solo quando la rete è connessa **e** l'orologio è sincronizzato via NTP
+  (TLS valida i certificati rispetto all'ora), con `addr_type` IPv4 per evitare attese inutili.
 
 ### V1.2 — Radio Internet
 
@@ -517,3 +562,49 @@ Questa tabella non è una mappa di pin liberi: mostra anche linee già occupate 
 ### 12.2 Toolchain di riferimento
 
 Il repository Waveshare riporta esempi verificati con ESP-IDF 5.5.5 e 6.1; per ridurre il rischio iniziale scegliere una versione stabile già verificata dagli esempi, preferibilmente ESP-IDF 5.5.5, salvo incompatibilità documentata. Gli esempi ESP-IDF del repository usano LVGL 9.5.0. Fissare versione IDF, componenti e commit del BSP nel progetto.
+
+---
+
+## 13. Stato di avanzamento (aggiornato)
+
+### Fatto e verificato sul dispositivo
+
+- Orologio RTC PCF85063A + SNTP, fuso orario POSIX, cambio ora legale.
+- Sveglie: settimanali ricorrenti e una tantum, fascia notte per giorno, snooze,
+  durata squillo 60 s + un ritentativo dopo 300 s, salto delle occorrenze stantie (>120 s),
+  riallineamento automatico dopo un salto d'orologio.
+- Audio: toni sintetizzati + 4 WAV incorporati + MP3 dell'utente (id 4), volume
+  configurabile, autotest acustico con microfono in loopback.
+- Display: rotazione 180° opzionale, luminosità giorno/notte con rampa, gesti touch e
+  colpi, indicatore "fisso/auto", stato di riposo spento.
+- Sensori: SHTC3 (temperatura/umidità) con correzione a due punti interpolata sulla
+  luminosità; temperatura del die IMU come seconda lettura.
+- Wi-Fi: provisioning da tastiera, scansione con lista toccabile, riconnessione con backoff.
+- Meteo V1.1 completo (vedi §8).
+- Enclosure parametrica (`tools/enclosure.py`): frontale 18,8 cm³, retro 16,0 cm³,
+  piastra di prova 3,9 cm³ — tutti i modelli watertight.
+- Test host: 69 controlli (`make -C test_host run`), verifica copertura glifi dei font.
+- Tool `tools/soak.py` per test di durata (riavvii, heap, sveglie, salti d'orologio,
+  disconnessioni Wi-Fi).
+
+### Cosa manca
+
+1. **Enclosure: dati fisici bloccanti** — diametro altoparlante (ora ipotizzato Ø28×6 mm)
+   e posizione del LED rosso (per la tasca parasole interna). Poi: stampa della piastra di
+   prova per validare finestra e fori M2.5, stampa definitiva e montaggio.
+2. **Ritaratura dei colpi con l'enclosure stampata**: l'accoppiamento rigido alza i picchi,
+   quindi la soglia (oggi 0,005–0,010 g) andrà rialzata guardando il valore "picco".
+3. **Rientro delle calibrazioni personali** perse nei reset: luminosità giorno/notte,
+   volume, correzione temperatura (erano circa −3,7 / −5,9 °C).
+4. **Test di durata 24–48 h** con `tools/soak.py` e analisi (`--analyze`): è l'unico modo per
+   vedere derive di heap, riavvii notturni e comportamento delle sveglie su più giorni.
+5. **Verifica sul campo del nuovo comportamento schermo**: sveglia con schermo spento →
+   si accende 120 s → torna spento; e che il passaggio giorno/notte non lasci lo schermo
+   acceso di sorpresa (era il difetto segnalato).
+6. **Sveglia di conferma con meteo e snooze** (integrazione dei due percorsi) e prova del
+   cambio ora legale (marzo/ottobre) con test host.
+7. **Pulizia**: campo `knock_thr_cg` deprecato (resta in NVS, non usato), variabile
+   `s_knock_thr_dirty` orfana, simbolo `RV_SYMBOL_WX` non più usato.
+8. **Opzionali non iniziati**: lux BH1750 (serve il modulo su J5), radar di presenza
+   LD2410C (richiede lo spostamento della console su USB-Serial/JTAG), radio Internet (V1.2),
+   Bluetooth (V1.3), configurazione remota (V2.0).

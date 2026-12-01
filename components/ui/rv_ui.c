@@ -64,6 +64,8 @@ static lv_obj_t *s_scr_alarm_cfg;
 static lv_obj_t *s_scr_home, *s_scr_alarms, *s_scr_edit, *s_scr_night, *s_scr_settings, *s_scr_wifi, *s_scr_sensors,
     *s_scr_audio, *s_scr_display, *s_scr_ring;
 static lv_obj_t *s_sw_flip, *s_lbl_flip_state;
+static lv_obj_t *s_lbl_knock_thr, *s_lbl_knock_peak;
+static void update_display_screen(void);
 
 /* home */
 static lv_obj_t *s_lbl_time, *s_lbl_date, *s_lbl_env, *s_lbl_next, *s_lbl_bell_row;
@@ -1821,6 +1823,59 @@ static void build_sensors(void)
 
 /* ---------------------------------------------------------------- schermo */
 
+/* Sensibilità colpi: valori in centesimi di g (0 = gesti spenti). Dal test sul
+ * campo: rumore di fondo 0,002 g, colpi sull'enclosure 0,04-0,09 g → 0,020 g è
+ * il compromesso; colpi sul tavolo a 20 cm arrivano a 0,01 g e richiedono
+ * un accoppiamento meccanico migliore (piedini rigidi / enclosure stampata). */
+static const uint16_t s_knock_steps[] = {0, 10, 15, 20, 30, 40, 60, 80, 120, 200};
+#define KNOCK_STEPS ((int)(sizeof(s_knock_steps) / sizeof(s_knock_steps[0])))
+
+static int knock_step_index(uint16_t cg)
+{
+    int best = 0;
+    for (int i = 1; i < KNOCK_STEPS; i++) {
+        if (abs((int)s_knock_steps[i] - (int)cg) < abs((int)s_knock_steps[best] - (int)cg)) best = i;
+    }
+    return best;
+}
+
+static void knock_thr_refresh(void)
+{
+    if (!s_lbl_knock_thr) return;
+    const uint16_t cg = rv_settings_ptr()->knock_thr_cg;
+    char buf[24];
+    if (cg == 0) snprintf(buf, sizeof(buf), "%s", rv_str.knock_off);
+    else snprintf(buf, sizeof(buf), "%.3f g", (double)cg / 100.0);
+    lv_label_set_text(s_lbl_knock_thr, buf);
+}
+
+static void on_knock_thr_step(lv_event_t *e)
+{
+    const int dir = (int)(intptr_t)lv_event_get_user_data(e);
+    int idx = knock_step_index(rv_settings_ptr()->knock_thr_cg) + dir;
+    if (idx < 0) idx = 0;
+    if (idx >= KNOCK_STEPS) idx = KNOCK_STEPS - 1;
+
+    rv_settings_t st;
+    rv_settings_get(&st);
+    st.knock_thr_cg = s_knock_steps[idx];
+    (void)rv_settings_save(&st);
+    knock_thr_refresh();
+    ESP_LOGI(TAG, "soglia colpi: %.3f g", (double)s_knock_steps[idx] / 100.0);
+}
+
+static void update_display_screen(void)
+{
+    const float peak = rv_knock_peak_take();
+    char buf[32];
+    if (peak > 0.0f) {
+        snprintf(buf, sizeof(buf), "picco %.3f g", (double)peak);
+        lv_label_set_text(s_lbl_knock_peak, buf);
+        lv_obj_set_style_text_color(s_lbl_knock_peak,
+                                   lv_color_hex(peak >= rv_settings_ptr()->knock_thr_cg / 100.0f ? COL_OK : COL_DIM), 0);
+    }
+}
+
 static void flip_refresh(void)
 {
     lv_label_set_text(s_lbl_flip_state, rv_settings_ptr()->screen_flip ? rv_str.flip_on : rv_str.flip_off);
@@ -1873,8 +1928,18 @@ static void build_display(void)
     if (rv_settings_ptr()->screen_flip) lv_obj_add_state(s_sw_flip, LV_STATE_CHECKED);
     lv_obj_add_event_cb(s_sw_flip, on_flip_changed, LV_EVENT_VALUE_CHANGED, NULL);
 
-    make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 142, rv_str.flip_hint);
+    make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 140, rv_str.flip_hint);
+
+    make_label(s_scr_display, &rv_font_14, COL_TEXT, LV_ALIGN_TOP_LEFT, 16, 160, rv_str.knock_sens);
+    lv_obj_t *minus = make_button(s_scr_display, "-", 34, 30, COL_PANEL_HI, on_knock_thr_step, (void *)(intptr_t)-1);
+    lv_obj_align(minus, LV_ALIGN_TOP_LEFT, 16, 180);
+    s_lbl_knock_thr = make_label(s_scr_display, &rv_font_16, COL_TEXT, LV_ALIGN_TOP_LEFT, 58, 184, "-");
+    lv_obj_t *plus = make_button(s_scr_display, "+", 34, 30, COL_PANEL_HI, on_knock_thr_step, (void *)(intptr_t)+1);
+    lv_obj_align(plus, LV_ALIGN_TOP_LEFT, 122, 180);
+    s_lbl_knock_peak = make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_RIGHT, -16, 186, "picco --");
+    make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 216, rv_str.knock_hint);
     flip_refresh();
+    knock_thr_refresh();
 }
 
 /* ---------------------------------------------------------------- test audio */
@@ -2154,6 +2219,7 @@ static void tick_cb(lv_timer_t *t)
     else if (active == s_scr_audio) update_audio_screen();
     else if (active == s_scr_info) update_info_screen();
     else if (active == s_scr_weather) update_weather_screen();
+    else if (active == s_scr_display) update_display_screen();
 
     /* i pulsanti-icona della home spariscono dopo 5 s o quando si cambia schermata */
     if (active == s_scr_home) {

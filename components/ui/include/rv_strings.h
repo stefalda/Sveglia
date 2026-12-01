@@ -89,6 +89,9 @@ typedef struct {
     const char *wx_next_days;
     const char *disp_fixed; /* indicatore: schermo resta acceso */
     const char *disp_auto;  /* indicatore: si spegne da solo */
+    const char *knock_sens;
+    const char *knock_hint;
+    const char *knock_off;
     const char *ramp_duration;
     const char *brightness_day;
     const char *brightness_day_short;

@@ -26,3 +26,7 @@ void rv_knock_set_cb(rv_knock_cb_t cb);
 
 /** Deviazione dell'ultimo colpo rilevato e fondo di riferimento (per diagnostica). */
 void rv_knock_last_event(float *deviation, float *baseline);
+
+/** Picco di deviazione (g) dall'ultima chiamata: serve alla taratura della
+ *  soglia (la UI lo legge ~2 volte al secondo e lo mostra). */
+float rv_knock_peak_take(void);

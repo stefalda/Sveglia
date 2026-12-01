@@ -13,7 +13,18 @@
 
 static const char *TAG = "rv_knock";
 
-#define POLL_MS 10 /* 100 Hz: un colpo dura 10-50 ms */
+/* 250 Hz: il QMI8658 gira a 500 Hz e un colpo dura 10-15 ms; a 100 Hz si
+ * rischiava di campionarne solo i bordi (era la ragione dei picchi "assenti"). */
+#define POLL_MS 4
+/* Traccia diagnostica: picco per secondo e singole deviazioni sopra TRACE_TRH.
+ * Da mettere a 0 quando la soglia è tarata. */
+#define KNOCK_TRACE 0
+#if KNOCK_TRACE
+#define TRACE_TRH 0.006f
+#define TRACE_PERIOD_MS 1000
+static float s_trace_peak;
+static uint32_t s_trace_n;
+#endif
 #define REFRACTORY_MS 120
 #define DOUBLE_MS 650
 #define ISOLATION_MS 2500
@@ -29,6 +40,7 @@ static volatile rv_knock_cb_t s_cb;
 static volatile bool s_running;
 static float s_base;
 static float s_peak_dev; /* per la traccia diagnostica */
+static volatile float s_ui_peak; /* picco recente, letto dalla UI (auto-azzerante) */
 static uint32_t s_peak_count;
 static float s_last_dev;
 static uint32_t s_event_ms;
@@ -67,6 +79,7 @@ static void knock_task(void *arg)
         const float thr = (float)thr_cg / 100.0f;
 
         if (dev > s_peak_dev) s_peak_dev = dev;
+        if (dev > s_ui_peak) s_ui_peak = dev;
         if (++s_peak_count >= (5000 / POLL_MS)) {
             ESP_LOGI(TAG, "livello: picco %.3f g, fondo %.3f g, soglia %.3f g", (double)s_peak_dev, (double)s_base,
                      (double)thr);
@@ -74,7 +87,24 @@ static void knock_task(void *arg)
             s_peak_count = 0;
         }
 
-        if (thr_cg != 0 && dev > thr && (now - s_event_ms) >= REFRACTORY_MS) {
+#if KNOCK_TRACE
+        if (dev > s_trace_peak) s_trace_peak = dev;
+        if (dev > TRACE_TRH) {
+            ESP_LOGI(TAG, "trace: dev %.3f g (x %.2f y %.2f z %.2f, fondo %.3f)", (double)dev,
+                     (double)imu.accel_x, (double)imu.accel_y, (double)imu.accel_z, (double)s_base);
+        }
+        if (++s_trace_n >= (TRACE_PERIOD_MS / POLL_MS)) {
+            ESP_LOGI(TAG, "trace: picco 1s %.3f g", (double)s_trace_peak);
+            s_trace_peak = 0.0f;
+            s_trace_n = 0;
+        }
+#endif
+
+        if (thr_cg == 0) { /* gesti spenti: solo sorveglianza, niente eventi */
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+        if (dev > thr && (now - s_event_ms) >= REFRACTORY_MS) {
             s_event_ms = now;
             s_last_dev = dev;
 
@@ -130,19 +160,22 @@ esp_err_t rv_knock_init(void)
     ESP_LOGI(TAG, "IMU: |a| a riposo %.2f (unità del driver), accel %.2f/%.2f/%.2f", (double)mag,
              (double)probe.accel_x, (double)probe.accel_y, (double)probe.accel_z);
 
-    if (rv_settings_ptr()->knock_thr_cg == 0) {
-        ESP_LOGI(TAG, "gesti da colpo disattivati (soglia 0): nessun task");
-        return ESP_OK;
-    }
     if (xTaskCreateWithCaps(knock_task, "rv_knock", 3072, NULL, 3, NULL, MALLOC_CAP_SPIRAM) != pdPASS) return ESP_ERR_NO_MEM;
     s_running = true;
-    ESP_LOGI(TAG, "rilevamento colpi da accelerometro attivo (100 Hz)");
+    ESP_LOGI(TAG, "colpi: sorveglianza attiva a 250 Hz (gesti %s)", rv_settings_ptr()->knock_thr_cg ? "attivi" : "spenti");
     return ESP_OK;
 }
 
 void rv_knock_set_cb(rv_knock_cb_t cb)
 {
     s_cb = cb;
+}
+
+float rv_knock_peak_take(void)
+{
+    const float v = s_ui_peak;
+    s_ui_peak = 0.0f;
+    return v;
 }
 
 void rv_knock_last_event(float *deviation, float *baseline)

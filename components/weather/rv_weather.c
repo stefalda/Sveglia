@@ -1,5 +1,6 @@
 #include "rv_weather.h"
 
+#include <math.h>
 #include <string.h>
 
 #include "cJSON.h"
@@ -248,7 +249,10 @@ static bool fetch(void)
     const int status = esp_http_client_get_status_code(client);
     esp_http_client_cleanup(client);
     if (err != ESP_OK || status != 200) {
-        ESP_LOGW(TAG, "richiesta meteo fallita (%s, HTTP %d)", esp_err_to_name(err), status);
+        ESP_LOGW(TAG, "richiesta meteo fallita (%s, HTTP %d) heapI=%u dma=%u maxblk=%u", esp_err_to_name(err), status,
+                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024),
+                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)));
         return false;
     }
 
@@ -321,6 +325,14 @@ bool rv_weather_get(rv_weather_t *out)
 {
     if (!out) return false;
     *out = s_wx;
+    /* -0.4 °C con "%.0f" diventa "-0": azzero ciò che arrotonda a zero */
+    if (fabsf(out->temp_c) < 0.5f) out->temp_c = 0.0f;
+    if (fabsf(out->tmin_c) < 0.5f) out->tmin_c = 0.0f;
+    if (fabsf(out->tmax_c) < 0.5f) out->tmax_c = 0.0f;
+    for (int i = 0; i < RV_WEATHER_DAYS; i++) {
+        if (fabsf(out->day[i].tmin_c) < 0.5f) out->day[i].tmin_c = 0.0f;
+        if (fabsf(out->day[i].tmax_c) < 0.5f) out->day[i].tmax_c = 0.0f;
+    }
     return s_wx.valid;
 }
 

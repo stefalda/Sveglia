@@ -1,5 +1,6 @@
 #include "rv_ui.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -2099,7 +2100,8 @@ static float display_temp(const rv_sensors_t *s)
 {
     /* correzione interpolata fra luminosità 0 % e 100 %, con la luminosità reale */
     const int bright = rv_board_brightness_get();
-    return s->temperature_c + (float)rv_settings_temp_corr_at(rv_settings_ptr(), bright) / 10.0f;
+    const float t = s->temperature_c + (float)rv_settings_temp_corr_at(rv_settings_ptr(), bright) / 10.0f;
+    return fabsf(t) < 0.05f ? 0.0f : t; /* "%.1f" di -0.04 stampa "-0.0" */
 }
 
 static void update_home(void)
@@ -2185,7 +2187,11 @@ static void update_home(void)
             if (rv_alarm_get(as.ringing_id, &a)) {
                 char days[48];
                 rv_alarm_days_label(&a, days, sizeof(days));
-                snprintf(buf, sizeof(buf), "%02u:%02u", a.hour, a.minute);
+                /* ora attuale, non quella programmata: dopo uno snooze differiscono */
+                struct tm tm_ring;
+                const time_t t_ring = time(NULL);
+                localtime_r(&t_ring, &tm_ring);
+                snprintf(buf, sizeof(buf), "%02d:%02d", tm_ring.tm_hour, tm_ring.tm_min);
                 lv_label_set_text(s_ring_time, buf);
                 lv_label_set_text(s_ring_days, days);
                 snprintf(buf, sizeof(buf), "%u min", (unsigned)rv_settings_ptr()->snooze_minutes);

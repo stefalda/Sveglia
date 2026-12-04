@@ -51,6 +51,9 @@ static const char *TAG = "rv_ui";
 
 /* Icona "Wi-Fi assente" (Font Awesome ban, 0xF05E): non presente nei simboli LVGL. */
 #define RV_SYMBOL_NO_WIFI "\xEF\x81\x9E"
+/* La prossima sveglia si mostra solo se suona entro 24 h: una sveglia di
+ * lunedì scritta "08:10" di venerdì sembra imminente e non lo è. */
+#define ALARM_SHOW_WINDOW_S (24 * 3600)
 /* Ingranaggio (Font Awesome gear, 0xF013): per il pulsante Impostazioni. */
 #define RV_SYMBOL_GEAR "\xEF\x80\x93"
 /* Freccia indietro (Font Awesome arrow-left, 0xF060). */
@@ -2146,10 +2149,12 @@ static void update_home(void)
         lv_obj_add_flag(s_wx_box, LV_OBJ_FLAG_HIDDEN);
     }
 
-    /* sveglia: riga con icona + orario solo se ce n'è una attiva */
+    /* sveglia: riga con icona + orario solo se suona entro 24 h */
     rv_alarm_state_t as;
     rv_alarm_get_state(&as);
-    bool armed = as.ringing || as.snoozed || as.has_next;
+    const time_t now_s = rv_clock_now();
+    bool armed = as.ringing || as.snoozed ||
+                 (as.has_next && as.next_at - now_s <= ALARM_SHOW_WINDOW_S);
     if (armed) {
         lv_obj_remove_flag(s_lbl_bell_row, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_text_color(s_ico_bell, lv_color_hex(as.ringing ? COL_ALARM : COL_ACCENT), 0);

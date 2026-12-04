@@ -93,5 +93,8 @@ void rv_audio_set_knock_cb(rv_audio_knock_cb_t cb);
  * Attiva/disattiva l'ascolto continuo per i colpi. Con l'ascolto attivo il
  * codec resta aperto (amplificatore spento) e vengono letti ~43 ms di audio per
  * volta: si calcola solo un livello RMS filtrato, nulla viene registrato.
+ *
+ * Non piu' utilizzabile: il BSP crea l'I2S in solo TX (niente microfono),
+ * vedi espressif/esp-idf#19176.
  */
 esp_err_t rv_audio_monitor_enable(bool enable);

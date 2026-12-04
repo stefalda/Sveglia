@@ -118,12 +118,49 @@ enclosure/            STL generati + README con misure e assemblaggio
       `swdraw` e affama l'IDLE (watchdog ogni 5 s, UI congelata);
     - **stack dei task che toccano Wi-Fi o flash NON in PSRAM**: con la cache
       disabilitata la PSRAM non è accessibile (WDT hardware `TG1_WDT_HPSYS`).
-      Possono stare in PSRAM solo i task "semplici" (brightness, clock, alarm,
-      touch_wd, knock); net/sntp/weather restano in RAM interna;
+      Possono stare in PSRAM solo i task che non toccano né rete né flash
+      (brightness, clock, touch_wd, knock). `rv_alarm` **scrive in NVS** (consumo
+      delle una tantum) quindi ha lo stack in RAM interna; `net/sntp/weather`
+      idem. Con lo stack in PSRAM, `rv_alarm` moriva con `rst:0x1a (CPU_LOCKUP)`
+      proprio mentre la sveglia suonava (vedi trappola 14).
     - `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y` serve (il TLS non ci sta altrimenti) ma
       **esp-aes chiede un buffer DMA interno**: si libera passando a **un solo**
       buffer di disegno (`require_double_buffer=false`) → +12,8 KB.
+    - **AES hardware di mbedTLS disattivato** (`CONFIG_MBEDTLS_HARDWARE_AES=n`):
+      con la RAM interna ridotta al lumicino `esp-aes` non trovava più il buffer
+      DMA contiguo da 1,6 KB e **il meteo falliva ~1 volta su 2** (`esp-aes:
+      Failed to allocate memory`, poi `ESP_ERR_HTTP_FETCH_HEADER`; misurato:
+      4 KB liberi DMA in totale, 3,7 KB il blocco più grande). In software
+      l'handshake TLS costa ~1 s in più, irrilevante per un meteo ogni 30 min.
+      Da riattivare solo se si libera RAM interna.
     Valori attuali: heapI ≈ 21 KB con tutto attivo.
+13. **I2S in solo TX, niente microfono**. Il BSP nasce full-duplex: il canale RX
+    resta abilitato per sempre e il suo DMA scrive in RAM in continuazione. Due
+    conseguenze misurate: costa **~6 KB di RAM interna** (heapI scendeva a 15 KB
+    con blocco massimo 1-3 KB → il TLS del meteo falliva a intermittenza) e, se il
+    chip si riavvia mentre gira, il DMA continua a scrivere sulla heap del boot
+    successivo (vedi espressif/esp-idf#19176: crash "casuali" e riavvii a catena).
+    Sintomo visto sul campo: sveglia delle 11:30 → un bip, `rst:0x1a
+    (CPU_LOCKUP)` dentro `esp_codec_dev_open` e 13 riavvii in 13 s. Rimedio:
+    `i2s_new_channel(&cfg, &tx, NULL)` (e `rx_handle = NULL` nella cfg del
+    data_if), lasciando `codec_mode`/`dev_type` come stavano: heapI torna a 18 KB.
+    Se un giorno serve il microfono, va riprogettato (non basta rimettere l'RX).
+    **Attenzione**: `codec_mode` deve restare `WORK_MODE_BOTH`; con
+    `WORK_MODE_DAC` l'ES8311 esce **muto** (dati e registri sembrano a posto,
+    PA acceso, ma nessun suono: verificato col self-test acustico). Con l'RX
+    assente restano 4 righe `E ... handle is NULL` a ogni apertura del codec:
+    sono innocue (riguardano il lato ingresso), non inseguirle.
+14. **Sveglia = bip + riavvio (`rst:0x1a CPU_LOCKUP`)**: era la scrittura in NVS
+    fatta dal task `rv_alarm` **subito dopo aver avviato la suoneria** (consumo
+    delle sveglie "una tantum"). Con lo stack in PSRAM il task moriva appena il
+    flash prendeva la cache; i sintomi erano un bip (transiente del codec) e
+    nessuna schermata. Due rimedi, entrambi necessari:
+    1) `rv_alarm` creato con `xTaskCreate` (stack in RAM interna, +3 KB);
+    2) il consumo delle una tantum va solo in RAM (`s_persist_pending`) e si
+       scrive quando l'audio è fermo, così la cache non si disabilita mentre il
+       task audio (stack e PCM in PSRAM) sta suonando.
+    Verificato: prima del fix 2 crash su 2 sveglie vere e 2 su 2 riproduzioni
+    forzate, dopo 4 su 4 pulite.
 11. **Meteo/TLS**: la richiesta va fatta **dopo** la sync NTP (TLS valida i
     certificati rispetto all'orologio) e con `addr_type = IPADDR_TYPE_V4`.
 12. **`CONFIG_RV_TOUCH_DEBUG`** (sonda che legge il touch dal driver) consuma le

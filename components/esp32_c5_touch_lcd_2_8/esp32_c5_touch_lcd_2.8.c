@@ -112,7 +112,12 @@ esp_err_t bsp_spi_bus_init(void)
     chan_cfg.auto_clear = true;
     chan_cfg.dma_desc_num = BSP_AUDIO_DMA_DESCRIPTORS;
     chan_cfg.dma_frame_num = BSP_AUDIO_DMA_FRAMES;
-    BSP_ERROR_CHECK_RETURN_ERR(i2s_new_channel(&chan_cfg, &i2s_tx_chan, &i2s_rx_chan));
+    /* Solo TX: il microfono non si usa piu' (i gesti vengono dall'accelerometro).
+     * Un canale RX abilitato scrive in RAM per sempre e, se il chip si riavvia
+     * mentre gira, il DMA continua a scrivere sulla heap del boot successivo
+     * (espressif/esp-idf#19176). NB: `codec_mode` deve restare BOTH, con
+     * WORK_MODE_DAC l'ES8311 esce muto. */
+    BSP_ERROR_CHECK_RETURN_ERR(i2s_new_channel(&chan_cfg, &i2s_tx_chan, NULL));
 
     const i2s_std_config_t std_cfg_default = BSP_I2S_DUPLEX_MONO_CFG(22050);
     const i2s_std_config_t *p_i2s_cfg = &std_cfg_default;
@@ -131,7 +136,7 @@ esp_err_t bsp_spi_bus_init(void)
 
     audio_codec_i2s_cfg_t i2s_cfg = {
         .port = BSP_I2S_NUM,
-        .rx_handle = i2s_rx_chan,
+        .rx_handle = NULL,
         .tx_handle = i2s_tx_chan,
     };
     i2s_data_if = audio_codec_new_i2s_data(&i2s_cfg);

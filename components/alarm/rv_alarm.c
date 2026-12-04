@@ -53,6 +53,9 @@ static bool s_auto_retried; /* il tentativo automatico è già stato usato */
 static uint32_t s_ring_id;
 static bool s_snoozed;
 static time_t s_snooze_until;
+/** Una tantum consumata in RAM: la scrittura in NVS aspetta che l'audio sia fermo.
+ * Scrivere in flash disabilita la cache: i task con stack in PSRAM (audio) muoiono. */
+static bool s_persist_pending;
 
 /* ---------------------------------------------------------------- persistenza */
 
@@ -189,6 +192,12 @@ static void alarm_task(void *arg)
 
         xSemaphoreTake(alarm_lock(), portMAX_DELAY);
 
+        if (s_persist_pending && !s_ringing && !s_snoozed) {
+            s_persist_pending = false;
+            (void)persist_all();
+            ESP_LOGI(TAG, "consumo sveglie una tantum salvato in NVS");
+        }
+
         if (s_snoozed && s_snooze_until > 0 && now >= s_snooze_until) {
             /* riattiva la sveglia che era in snooze */
             uint32_t id = s_ring_id;
@@ -256,11 +265,11 @@ static void alarm_task(void *arg)
             }
 
             if (slot->cfg.repeat_mode == RV_ALARM_REPEAT_ONCE) {
-                /* una tantum: consumata subito, così un reboot durante l'allarme
-                 * non la riarma per il giorno dopo */
+                /* una tantum: consumata subito in RAM; la NVS si scrive quando
+                 * l'audio è fermo (vedi s_persist_pending) */
                 slot->cfg.enabled = false;
                 slot->next = 0;
-                (void)persist_all();
+                s_persist_pending = true;
                 ESP_LOGI(TAG, "sveglia una tantum %u consumata", (unsigned)slot->cfg.id);
             } else {
                 slot->next = rv_alarm_next_occurrence(&slot->cfg, now);
@@ -282,7 +291,10 @@ esp_err_t rv_alarm_init(void)
     recalc_locked(rv_clock_now());
     xSemaphoreGive(s_lock);
 
-    if (xTaskCreateWithCaps(alarm_task, "rv_alarm", 3072, NULL, 5, NULL, MALLOC_CAP_SPIRAM) != pdPASS) return ESP_ERR_NO_MEM;
+    /* Stack in RAM interna: questo task scrive in NVS (consumo delle una tantum)
+     * e la scrittura in flash disabilita la cache. Con lo stack in PSRAM il task
+     * moriva in `rst:0x1a (CPU_LOCKUP)` esattamente mentre la sveglia suonava. */
+    if (xTaskCreate(alarm_task, "rv_alarm", 3072, NULL, 5, NULL) != pdPASS) return ESP_ERR_NO_MEM;
     return ESP_OK;
 }
 

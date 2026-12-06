@@ -354,9 +354,9 @@ via USB. Se si collega il radar su J6 è obbligatorio passare a
 |---|---|---|
 | 0 — Ricognizione hardware | ✅ completata | questo documento |
 | 1 — Scheletro firmware e UI | ✅ **validata su hardware** | display, touch, backlight, navigazione e gesti schermo funzionanti |
-| 2 — Orologio e persistenza | 🟡 RTC e NVS validati su hardware; NTP da provare | RTC + SNTP + TZ POSIX, NVS con `schema_version` |
-| 3 — Sveglie e audio | 🟡 parziale | scheduler + CRUD + snooze/stop + **una tantum** + policy "la seconda non suona" + rampa volume; manca la verifica audio reale |
+| 2 — Orologio e persistenza | ✅ | RTC + SNTP + TZ POSIX validati su hardware, NVS in formato TLV |
+| 3 — Sveglie e audio | ✅ | scheduler + CRUD + snooze/stop + **una tantum** + policy "la seconda non suona" + rampa volume; suonerie WAV incorporate |
 | 4 — Sensori e display adattivo | 🟡 parziale | SHTC3 ok, rampa luminosità, fascia notte per giorno e gesti schermo ok; BH1750 e radar solo stub |
-| 5 — Stabilizzazione MVP | ⏳ | soak 48 h, blackout, cambio ora, consumi |
+| 5 — Stabilizzazione MVP | 🟡 | soak 28,5 h fatto (0 riavvii, heapI 12–19 KB); mancano blackout, cambio ora e misura dei consumi |
 
 Dettaglio delle scelte tecniche successive: `docs/ARCHITECTURE.md`.

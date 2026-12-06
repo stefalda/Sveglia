@@ -28,7 +28,7 @@ bring-up in `docs/BRINGUP.md`.
 source ~/esp/esp-idf/export.sh
 idf.py build
 idf.py -p /dev/cu.usbmodem1101 -b 230400 flash
-make -C test_host run              # 48 assert sulla logica sveglie
+make -C test_host run              # 69 controlli sulla logica sveglie
 python3 tools/check_font_coverage.py
 ```
 
@@ -150,7 +150,9 @@ enclosure/            STL generati + README con misure e assemblaggio
     `WORK_MODE_DAC` l'ES8311 esce **muto** (dati e registri sembrano a posto,
     PA acceso, ma nessun suono: verificato col self-test acustico). Con l'RX
     assente restano 4 righe `E ... handle is NULL` a ogni apertura del codec:
-    sono innocue (riguardano il lato ingresso), non inseguirle.
+    sono innocue (riguardano il lato ingresso), non inseguirle. Conseguenza: il
+    **self-test acustico** (legge il tono dal microfono) riporta sempre FAIL,
+    verificare l'audio a orecchio.
 12. **Sveglia = bip + riavvio (`rst:0x1a CPU_LOCKUP`)**: era la scrittura in NVS
     fatta dal task `rv_alarm` **subito dopo aver avviato la suoneria** (consumo
     delle sveglie "una tantum"). Con lo stack in PSRAM il task moriva appena il
@@ -181,14 +183,15 @@ enclosure/            STL generati + README con misure e assemblaggio
 | Fase | Stato |
 |---|---|
 | 0 Ricognizione hardware | ✅ `docs/HARDWARE.md` (pinout, connettori, rischi, BOM) |
-| 1 Scheletro + UI | ✅ validata su hardware (9 schermate, tema scuro, font propri) |
+| 1 Scheletro + UI | ✅ validata su hardware (home, sveglie, meteo, impostazioni, Wi-Fi, diagnostica; tema scuro, font propri) |
 | 2 Orologio + persistenza | ✅ RTC + SNTP + TZ, NVS TLV |
-| 3 Sveglie + audio | ✅ suonerie WAV/embed, rampa, snooze/stop, una tantum, self-test audio |
+| 3 Sveglie + audio | ✅ suonerie WAV/embed, rampa, snooze/stop, una tantum (self-test acustico inutilizzabile, vedi trappola 11) |
 | 4 Sensori + display adattivo | 🟡 SHTC3 ok, rampa e fascia notte per giorno ok, calibrazione temperatura a 2 punti; BH1750 e radar solo stub |
-| 5 Stabilizzazione | ⏳ soak test non fatto |
+| 5 Stabilizzazione | ✅ soak 28,5 h (4–5/12): **0 riavvii**, heapI 12–19 KB, deriva 7 KB, sveglia una tantum + snooze + consumo NVS ok, 2 disconnessioni Wi-Fi recuperate |
 
 Funziona oggi: orologio (RTC+NTP, offline ok), sveglie (multiple, ricorrenti/una
-tantum, suonerie, snooze, auto-retry), audio (toni + WAV, rampa, self-test acustico),
+tantum, suonerie, snooze, auto-retry), audio (toni + WAV, rampa; self-test acustico
+inutilizzabile senza RX microfono),
 luminosità giorno/notte con rampa e spegnimento notturno, gesti touch (1/2 tocchi),
 Wi-Fi/NTP, meteo (Open-Meteo via TLS, intervallo con cache), watchdog touch,
 heartbeat diagnostico ogni 60 s.
@@ -211,7 +214,8 @@ Pendenze note:
 
 1. Stampare `enclosure/enclosure_fit_plate.stl` e verificare finestra/fori; poi
    correggere i 2 parametri mancanti e stampare i pezzi definitivi.
-2. Soak test 24-48 h: heartbeat (`hb ... heapT/heapI`), sveglie, blackout, cambio ora.
+2. Soak test più lungo (28,5 h già fatte il 4–5/12 con `tools/soak.py`: 0 riavvii, heapI
+   12–19 KB): utile un secondo giro con sveglie notturne, blackout e cambio d'ora.
 3. Tarare i colpi con l'enclosure stampata (lo slider "Sensibilità colpi" in Schermo); il
    gesto *2 colpi = fisso* resta inutilizzabile perché la coda del primo colpo consuma il
    doppio: alzare `REFRACTORY_MS` a ~350 se serve.

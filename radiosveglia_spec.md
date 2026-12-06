@@ -175,7 +175,7 @@ L'audio deve essere implementato solo dopo aver verificato il percorso hardware.
 - Misura: deviazione di `|a|` rispetto a una baseline lenta (~2 s), campionata a 100 Hz
   (il sensore gira a 500 Hz; a 250 Hz il polling I²C disturbava l'init del touch).
 - Un colpo = un evento, con refrattario 200 ms (la coda di risonanza dura ~150 ms e senza
-  refrattario un colpo solo veniva contato come due). Due colpi entro 650 ms = doppio.
+  refrattario un colpo solo veniva contato come due). Due colpi entro 700 ms = doppio.
   La finestra della sequenza si misura dal **primo** colpo: misurandola dall'ultimo, una
   raffica di colpi ravvicinati non ne apriva mai una nuova e dal terzo in poi gli eventi
   venivano scartati in silenzio (sintomo: "batto e non succede niente").
@@ -329,13 +329,17 @@ interna). Regole acquisite a caro prezzo, da non violare:
   buffer in PSRAM ogni disegno fallisce con `ESP_ERR_NO_MEM`;
 - l'altezza dei buffer **non sotto 20 righe**: a 12 l'adapter entra in loop nel task di
   disegno e affama l'idle (watchdog ogni 5 s);
-- **stack dei task in PSRAM solo per i task "semplici"** (luminosità, orologio, sveglie,
+- **stack dei task in PSRAM solo per i task "semplici"** (luminosità, orologio,
   watchdog touch, colpi). Chi tocca Wi-Fi o flash **non** può averlo: con la cache
-  disabilitata la PSRAM non è accessibile (watchdog hardware);
+  disabilitata la PSRAM non è accessibile (watchdog hardware). `rv_alarm` scrive in NVS
+  (consumo delle una tantum) quindi sta in RAM interna;
 - `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC` è necessario per il TLS del meteo, ma l'AES hardware
   pretende un buffer DMA interno: si libera passando a **un solo** buffer di disegno
-  (`require_double_buffer = false`);
-- stato attuale: ~20 KB di heap interno libero con tutte le funzioni attive.
+  (`require_double_buffer = false`). L'AES hardware di mbedTLS resta **disattivato**
+  (`CONFIG_MBEDTLS_HARDWARE_AES = n`): senza RAM DMA contigua il meteo falliva a intermittenza;
+- I2S **solo TX** (RX del codec non aperto): costa ~6 KB di RAM interna e evitava riavvii
+  a catena dovuti al DMA di ingresso;
+- stato attuale: ~21 KB di heap interno libero con tutte le funzioni attive.
 
 ## 6. Modello dati
 
@@ -582,7 +586,9 @@ Il repository Waveshare riporta esempi verificati con ESP-IDF 5.5.5 e 6.1; per r
   durata squillo 60 s + un ritentativo dopo 300 s, salto delle occorrenze stantie (>120 s),
   riallineamento automatico dopo un salto d'orologio.
 - Audio: toni sintetizzati + 4 WAV incorporati + MP3 dell'utente (id 4), volume
-  configurabile, autotest acustico con microfono in loopback.
+  configurabile. L'autotest acustico in loopback microfono **non è più utilizzabile**:
+  con l'I2S in solo TX la lettura dal mic non arriva e il test riporta sempre FAIL (vedi
+  `AGENTS.md`, trappola 11); oggi la verifica si fa a orecchio.
 - Display: rotazione 180° opzionale, luminosità giorno/notte con rampa, gesti touch e
   colpi, indicatore "fisso/auto", stato di riposo spento.
 - Sensori: SHTC3 (temperatura/umidità) con correzione a due punti interpolata sulla
@@ -593,7 +599,11 @@ Il repository Waveshare riporta esempi verificati con ESP-IDF 5.5.5 e 6.1; per r
   piastra di prova 3,9 cm³ — tutti i modelli watertight.
 - Test host: 69 controlli (`make -C test_host run`), verifica copertura glifi dei font.
 - Tool `tools/soak.py` per test di durata (riavvii, heap, sveglie, salti d'orologio,
-  disconnessioni Wi-Fi).
+  disconnessioni Wi-Fi). **Soak eseguito il 4–5/12 per 28,5 h** (1713 heartbeat): 0 riavvii,
+  heap interno 12–19 KB con deriva 7 KB, sveglia una tantum scattata alle 09:35, snooze 5 min,
+  seconda suonata alle 09:40 e consumo salvato in NVS senza riavvio; 2 disconnessioni Wi-Fi
+  entrambe recuperate; nessun salto d'orologio; errori solo noti (4 righe I2S `handle is NULL`
+  all'apertura del codec e 3 connessioni TLS fallite durante le disconnessioni).
 
 ### Cosa manca
 
@@ -606,8 +616,9 @@ Il repository Waveshare riporta esempi verificati con ESP-IDF 5.5.5 e 6.1; per r
    quindi la soglia (oggi 0,005–0,010 g) andrà rialzata guardando il valore "picco".
 3. **Rientro delle calibrazioni personali** perse nei reset: luminosità giorno/notte,
    volume, correzione temperatura (erano circa −3,7 / −5,9 °C).
-4. **Test di durata 24–48 h** con `tools/soak.py` e analisi (`--analyze`): è l'unico modo per
-   vedere derive di heap, riavvii notturni e comportamento delle sveglie su più giorni.
+4. **Test di durata oltre le 28,5 h**: già coperto il 4–5/12 (0 riavvii, heap stabile, sveglia
+   una tantum + snooze + consumo NVS verificati). Resta da vedere un giro con sveglie
+   notturne, blackout elettrico e cambio d'ora reale.
 5. **Verifica sul campo del nuovo comportamento schermo**: sveglia con schermo spento →
    si accende 120 s → torna spento; e che il passaggio giorno/notte non lasci lo schermo
    acceso di sorpresa (era il difetto segnalato).

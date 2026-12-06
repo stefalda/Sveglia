@@ -6,6 +6,11 @@ Firmware ESP-IDF + LVGL per una radiosveglia da comodino basata su Waveshare
 Obiettivo: orologio sempre leggibile, sveglie affidabili **anche senza Wi-Fi**, interfaccia touch minimale,
 consumo notturno ridotto. Niente cloud, niente app: il dispositivo è autonomo.
 
+<img src="docs/img/home.png" width="320" alt="Schermata home: ora, data, temperatura e umidità, prossima sveglia e meteo">
+
+<sub>Home sul dispositivo reale (screenshot dal framebuffer LVGL): ora, data, temperatura e
+umidità interne, prossima sveglia, meteo del giorno. `docs/img/home@2x.png` è la versione 2×.</sub>
+
 ## Stato
 
 | Fase | Stato |
@@ -15,7 +20,7 @@ consumo notturno ridotto. Niente cloud, niente app: il dispositivo è autonomo.
 | 2 — Orologio + persistenza | ✅ RTC + SNTP + TZ, NVS in formato TLV |
 | 3 — Sveglie + audio | ✅ WAV incorporati, rampa, snooze, una tantum, self-test audio |
 | 4 — Sensori + display adattivo | 🟡 SHTC3 ok, rampa e fascia notte per giorno ok; BH1750 e radar stub |
-| 5 — Stabilizzazione MVP | ⏳ soak test non fatto |
+| 5 — Stabilizzazione MVP | ✅ soak 28,5 h (0 riavvii, heapI 12–19 KB) |
 
 Dettaglio aggiornato e trappole già pagate: [`AGENTS.md`](AGENTS.md).
 
@@ -106,6 +111,6 @@ docs/ARCHITECTURE.md    scelte tecniche e flussi
 ## Prossimi passi
 
 1. Stampare `enclosure/enclosure_fit_plate.stl` e verificare finestra/fori.
-2. Soak test 24–48 h: heartbeat, sveglie, blackout, cambio ora.
+2. Soak più lungo di 28,5 h (già fatto il 4–5/12: 0 riavvii, heap stabile) con blackout e cambio d'ora.
 3. Tarare la soglia dei colpi con l'enclosure montata.
 4. BH1750 su J5 e rampa automatica; radar LD2410C (richiede la console su USB-Serial/JTAG).

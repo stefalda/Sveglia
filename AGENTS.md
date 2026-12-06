@@ -4,7 +4,7 @@ Documento per chi riprende il progetto (umano o agente). Contiene **stato reale*
 **decisioni con il perché** e i **trabocchetti già pagati**: leggerlo prima di toccare
 il codice evita di ripetere errori già costati tempo.
 
-Ultimo aggiornamento: 29/11/2026.
+Ultimo aggiornamento: 06/12/2026.
 
 ---
 
@@ -54,6 +54,7 @@ components/
   knock/      rilevamento colpi da ACCELEROMETRO (default disattivato)
   presence/   interfaccia radar LD2410C (stub)
   network/    Wi-Fi STA + backoff, SNTP, scan
+  weather/    meteo Open-Meteo via TLS (task proprio, cache/intervallo)
   ui/         schermate LVGL + stringhe IT + font propri (fonts/) + Kconfig
 test_host/            test della logica pura (Makefile, nessuna ESP-IDF)
 tools/                check_font_coverage.py, make_sounds.py, enclosure.py, preview3d.py
@@ -91,7 +92,7 @@ enclosure/            STL generati + README con misure e assemblaggio
 1. **RAM interna**: era arrivata a **3 KB liberi** → `xTaskCreate` del task di rete
    falliva in silenzio e **il Wi-Fi non partiva** (sintomo: "nessuna rete configurata",
    scansione vuota). Ora i buffer audio stanno in PSRAM e gli stack sono contenuti.
-   Controlla `heapI` nell'heartbeat (attuale ~16 KB).
+   Controlla `heapI` nell'heartbeat (≈ 21 KB con tutto attivo, vedi trappola 10).
 2. **`bsp_get_init_status()`** è riempito **solo** da `bsp_init()`, che **non** usiamo
    (init modulare in `rv_board_init`): i campi restano `ESP_ERR_INVALID_STATE`.
    Non usarlo per decidere se una periferica è pronta: sonda direttamente.
@@ -110,7 +111,7 @@ enclosure/            STL generati + README con misure e assemblaggio
    riavvio). C'è un watchdog che pulsa EXIO0 dopo 5 letture fallite.
 9. **Sveglia 12 ore sbagliata**: se l'ora cambia (NTP), le occorrenze già calcolate
    non valgono più. Il task riallinea se nota un salto > 120 s. Non rimuoverlo.
-10. **Memoria interna: le quattro regole** (costate mezza giornata):
+10. **Memoria interna: le regole** (costate mezza giornata):
     - i **buffer di disegno LVGL devono stare in RAM interna** (`use_psram=false`):
       il driver SPI fa DMA e con i buffer in PSRAM ogni disegno fallisce
       (`ESP_ERR_NO_MEM` a raffica);
@@ -122,7 +123,7 @@ enclosure/            STL generati + README con misure e assemblaggio
       (brightness, clock, touch_wd, knock). `rv_alarm` **scrive in NVS** (consumo
       delle una tantum) quindi ha lo stack in RAM interna; `net/sntp/weather`
       idem. Con lo stack in PSRAM, `rv_alarm` moriva con `rst:0x1a (CPU_LOCKUP)`
-      proprio mentre la sveglia suonava (vedi trappola 14).
+      proprio mentre la sveglia suonava (vedi trappola 12).
     - `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y` serve (il TLS non ci sta altrimenti) ma
       **esp-aes chiede un buffer DMA interno**: si libera passando a **un solo**
       buffer di disegno (`require_double_buffer=false`) → +12,8 KB.
@@ -134,7 +135,7 @@ enclosure/            STL generati + README con misure e assemblaggio
       l'handshake TLS costa ~1 s in più, irrilevante per un meteo ogni 30 min.
       Da riattivare solo se si libera RAM interna.
     Valori attuali: heapI ≈ 21 KB con tutto attivo.
-13. **I2S in solo TX, niente microfono**. Il BSP nasce full-duplex: il canale RX
+11. **I2S in solo TX, niente microfono**. Il BSP nasce full-duplex: il canale RX
     resta abilitato per sempre e il suo DMA scrive in RAM in continuazione. Due
     conseguenze misurate: costa **~6 KB di RAM interna** (heapI scendeva a 15 KB
     con blocco massimo 1-3 KB → il TLS del meteo falliva a intermittenza) e, se il
@@ -150,7 +151,7 @@ enclosure/            STL generati + README con misure e assemblaggio
     PA acceso, ma nessun suono: verificato col self-test acustico). Con l'RX
     assente restano 4 righe `E ... handle is NULL` a ogni apertura del codec:
     sono innocue (riguardano il lato ingresso), non inseguirle.
-14. **Sveglia = bip + riavvio (`rst:0x1a CPU_LOCKUP`)**: era la scrittura in NVS
+12. **Sveglia = bip + riavvio (`rst:0x1a CPU_LOCKUP`)**: era la scrittura in NVS
     fatta dal task `rv_alarm` **subito dopo aver avviato la suoneria** (consumo
     delle sveglie "una tantum"). Con lo stack in PSRAM il task moriva appena il
     flash prendeva la cache; i sintomi erano un bip (transiente del codec) e
@@ -161,16 +162,16 @@ enclosure/            STL generati + README con misure e assemblaggio
        task audio (stack e PCM in PSRAM) sta suonando.
     Verificato: prima del fix 2 crash su 2 sveglie vere e 2 su 2 riproduzioni
     forzate, dopo 4 su 4 pulite.
-11. **Meteo/TLS**: la richiesta va fatta **dopo** la sync NTP (TLS valida i
+13. **Meteo/TLS**: la richiesta va fatta **dopo** la sync NTP (TLS valida i
     certificati rispetto all'orologio) e con `addr_type = IPADDR_TYPE_V4`.
-15. **Gesti da colpo scartati in silenzio**: la finestra della sequenza era misurata
+14. **Gesti da colpo scartati in silenzio**: la finestra della sequenza era misurata
     dall'**ultimo** colpo, quindi battendo di seguito (< 700 ms) la sequenza non si
     chiudeva mai e dal terzo colpo in poi nessun evento usciva (log: picchi 0,023-0,077 g
     sopra soglia, zero righe `colpo:`). Ora si misura dal **primo** colpo (`KNOCK_SEQ_MS`).
     Inoltre lo slider MIN…MAX con 24 px di padding interno: senza, la tacca massima cadeva
     a 12 px dal bordo e il dito si fermava a 9/10 (LVGL converte il tocco sull'intera
     larghezza dell'oggetto).
-12. **`CONFIG_RV_TOUCH_DEBUG`** (sonda che legge il touch dal driver) consuma le
+15. **`CONFIG_RV_TOUCH_DEBUG`** (sonda che legge il touch dal driver) consuma le
     letture I2C e **ruba i tocchi a LVGL**: attivarla solo per diagnosi.
 
 ---
@@ -189,7 +190,8 @@ enclosure/            STL generati + README con misure e assemblaggio
 Funziona oggi: orologio (RTC+NTP, offline ok), sveglie (multiple, ricorrenti/una
 tantum, suonerie, snooze, auto-retry), audio (toni + WAV, rampa, self-test acustico),
 luminosità giorno/notte con rampa e spegnimento notturno, gesti touch (1/2 tocchi),
-Wi-Fi/NTP, watchdog touch, heartbeat diagnostico ogni 60 s.
+Wi-Fi/NTP, meteo (Open-Meteo via TLS, intervallo con cache), watchdog touch,
+heartbeat diagnostico ogni 60 s.
 
 Pendenze note:
 

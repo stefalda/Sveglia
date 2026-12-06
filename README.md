@@ -11,16 +11,19 @@ consumo notturno ridotto. Niente cloud, niente app: il dispositivo è autonomo.
 | Fase | Stato |
 |---|---|
 | 0 — Ricognizione hardware | ✅ [`docs/HARDWARE.md`](docs/HARDWARE.md) |
-| 1 — Scheletro firmware + UI | ✅ **validata sulla board** (display, touch, backlight, gesti) |
-| 2 — Orologio + persistenza | 🟡 RTC e NVS validati, NTP da provare con Wi-Fi |
-| 3 — Sveglie + audio | 🟡 scheduler/CRUD/snooze/una tantum pronti, audio da ascoltare |
-| 4 — Sensori + display adattivo | 🟡 SHTC3 e rampa luminosità pronti, BH1750/radar stub |
-| 5 — Stabilizzazione MVP | ⏳ |
+| 1 — Scheletro firmware + UI | ✅ validata sulla board (UI completa, tema scuro, font propri) |
+| 2 — Orologio + persistenza | ✅ RTC + SNTP + TZ, NVS in formato TLV |
+| 3 — Sveglie + audio | ✅ WAV incorporati, rampa, snooze, una tantum, self-test audio |
+| 4 — Sensori + display adattivo | 🟡 SHTC3 ok, rampa e fascia notte per giorno ok; BH1750 e radar stub |
+| 5 — Stabilizzazione MVP | ⏳ soak test non fatto |
+
+Dettaglio aggiornato e trappole già pagate: [`AGENTS.md`](AGENTS.md).
 
 ## Cosa fa oggi
 
-- **Home**: ora 24 h grande, giorno e data in italiano, temperatura/umidità (SHTC3), prossima sveglia,
-  stato Wi-Fi/NTP, tensione batteria; accesso a Sveglie e Impostazioni.
+- **Home**: ora 24 h grande, giorno e data in italiano, temperatura/umidità (SHTC3), meteo,
+  prossima sveglia (solo se suona entro 24 h), stato Wi-Fi/NTP, tensione batteria;
+  accesso a Sveglie e Impostazioni.
 - **Sveglie**: fino a 8 sveglie, CRUD completo, ripetizione per giorni **oppure una tantum**
   (suona una volta e si disattiva da sola), on/off, snooze configurabile.
 - **Sveglia attiva**: schermata dedicata con *Rinvia* e *Ferma*; audio con rampa di volume.
@@ -28,12 +31,14 @@ consumo notturno ridotto. Niente cloud, niente app: il dispositivo è autonomo.
   riallineamento RTC ogni 5 minuti.
 - **Luminosità**: giorno/notte configurabili, rampa morbida, fascia notte **per giorno della settimana**
   (default 22:00–08:00, così il weekend può essere diverso), predisposizione BH1750 e presenza radar.
-- **Schermo**: 1 tocco = acceso 10 s, doppio tocco = sempre acceso / spento; durante un allarme resta
+- **Gesti touch**: 1 tocco = acceso 10 s, doppio tocco = sempre acceso / spento; durante un allarme resta
   acceso e il primo tocco a schermo spento non preme pulsanti invisibili.
-- **Gesti dal microfono**: 1 colpo sul comodino = acceso 10 s, 2 colpi = sempre acceso / spento.
-  Rilevamento per attacco (nessuna registrazione: solo livello RMS filtrato).
-- **Diagnostica**: self-test audio acustico (tono 1 kHz in loopback col microfono) e schermate
-  Sensori/Touch per calibrare temperatura e mappatura del touch sul campo.
+- **Gesti da colpo** (accelerometro, default disattivato): 1 colpo sul comodino = acceso 10 s,
+  2 colpi = sempre acceso / spento; soglia regolabile 0–0,200 g nella schermata "Schermo".
+- **Meteo**: Open-Meteo via HTTPS, 4 giorni, città da tabella, intervallo 15–180 min
+  (default 30), cache in NVS e refresh manuale; richiesta solo dopo la sync NTP.
+- **Diagnostica**: self-test audio acustico, schermate Sensori/Touch per calibrare temperatura,
+  mappatura touch, sensibilità colpi; heartbeat su console ogni 60 s (`hb ... heapT/heapI`).
 - **Offline-first**: senza rete orologio (da RTC) e sveglie funzionano; Wi-Fi riconnette con backoff.
 
 ## Hardware richiesto
@@ -46,15 +51,17 @@ Opzionali (vedi BOM in `docs/HARDWARE.md`): BH1750 su J5, batteria tampone RTC s
 ```bash
 source ~/esp/esp-idf/export.sh      # ESP-IDF v5.5.5 in ~/esp/esp-idf
 idf.py build
-idf.py -p /dev/cu.usbmodem* flash monitor
+idf.py -p /dev/cu.usbmodem1101 -b 230400 flash
+python3 tools/check_font_coverage.py   # verifica accenti/simboli nei font
 ```
 
-Configurazione rete: al primo boot non c'è Wi-Fi salvato. Opzioni:
+⚠ Chiudi ogni cattura seriale prima del flash (`pkill -f "\\.log"`): la porta occupata
+interrompe esptool a metà scrittura.
 
-- `idf.py menuconfig` → nessuna voce Wi-Fi dedicata: le credenziali vivono in NVS e si impostano
-  via `rv_net_set_credentials()` (API) o scrivendo `wifi_ssid`/`wifi_pass` in `rv_settings_t`.
-  Un provisioning da UI è previsto in Fase 4/V2;
-- in alternativa, per il bring-up, impostare le credenziali in `app_main()` prima di `rv_net_init()`.
+Rete: le credenziali non sono nel repo (`sdkconfig` è git-ignored). Al primo avvio si
+usano `CONFIG_RV_PROVISION_SSID` / `CONFIG_RV_PROVISION_PASS` (`idf.py menuconfig` →
+"Radiosveglia — rete"), poi restano in NVS e si cambiano dalla schermata Wi-Fi
+(scansione reti + password).
 
 Test della logica pura (senza hardware):
 
@@ -70,15 +77,19 @@ già pagate (RAM interna, mappatura touch, formato impostazioni, font) e prossim
 ## Struttura
 
 ```
-components/board        init hardware, luminosità, batteria
-components/settings     configurazione + NVS con schema versionato
+components/board        init hardware, luminosità, batteria, touch
+components/settings     configurazione + NVS in formato TLV, fascia notte
 components/clock        fuso, RTC, NTP
-components/alarm        logica pura (testabile su host) + scheduler
-components/audio        toni di sveglia, rampa volume, PA
+components/alarm        logica pura (testabile su host) + scheduler, NVS, audio
+components/audio        toni e WAV incorporati, rampa volume, PA
 components/sensors      SHTC3, BH1750 opzionale
+components/knock        rilevamento colpi da accelerometro
 components/presence     interfaccia radar (stub)
-components/network      Wi-Fi STA + SNTP
-components/ui           schermate LVGL + stringhe italiane centralizzate
+components/network      Wi-Fi STA + backoff, SNTP
+components/weather      meteo Open-Meteo via TLS
+components/ui           schermate LVGL, stringhe italiane, font propri
+tools/                  check_font_coverage.py, make_sounds.py, enclosure.py, preview3d.py
+enclosure/              STL generati + misure di assemblaggio
 docs/HARDWARE.md        pinout verificato, connettori, rischi, BOM
 docs/ARCHITECTURE.md    scelte tecniche e flussi
 ```
@@ -89,10 +100,12 @@ docs/ARCHITECTURE.md    scelte tecniche e flussi
 - LVGL 9.5 con un solo task proprietario; scheduler sveglie indipendente dalla UI.
 - Nessuna credenziale nei log, nessun servizio remoto esposto.
 - Periferiche opzionali disabilitabili a compile-time (`menuconfig`) e a runtime (stato di disponibilità).
+- RAM interna come vincolo di progetto: buffer di disegno in RAM interna, stack dei task che
+  toccano rete/flash fuori dalla PSRAM (vedi `AGENTS.md`, trappola 10).
 
 ## Prossimi passi
 
-1. Bring-up sulla board: verifica di display/touch/backlight, audio (beep di boot), RTC, SHTC3.
-2. Test reale di una sveglia, snooze e stop; taratura della luminosità notturna al 1–5 %.
-3. BH1750 su J5 e modalità notte automatica.
-4. Radar LD2410C (richiede lo spostamento della console su USB-Serial/JTAG).
+1. Stampare `enclosure/enclosure_fit_plate.stl` e verificare finestra/fori.
+2. Soak test 24–48 h: heartbeat, sveglie, blackout, cambio ora.
+3. Tarare la soglia dei colpi con l'enclosure montata.
+4. BH1750 su J5 e rampa automatica; radar LD2410C (richiede la console su USB-Serial/JTAG).

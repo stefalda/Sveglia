@@ -28,7 +28,7 @@ static uint32_t s_trace_n;
 #endif
 #define REFRACTORY_MS 200 /* un colpo dura ~150 ms di coda: sotto si contava due volte */
 #define DOUBLE_MS 650
-#define ISOLATION_MS 700 /* fra due sequenze di colpi */
+#define KNOCK_SEQ_MS 700 /* un colpo nuovo (non doppio) se passa questo tempo dal PRIMO */
 /* Il driver restituisce g (|a| a riposo = 1.00, verificato sul campo).
  * Un colpo sul comodino dà frazioni di g; tastiera e musica molto meno. */
 /* Soglia in centesimi di g, dalle impostazioni (0 = gesti disattivati).
@@ -46,10 +46,10 @@ static float s_peak_dev; /* per la traccia diagnostica */
 static volatile float s_ui_peak; /* picco recente, letto dalla UI (auto-azzerante) */
 static uint32_t s_peak_count;
 static float s_last_dev;
-static uint32_t s_event_ms;
-static uint32_t s_first_ms;
-static uint32_t s_last_any_ms;
+static uint32_t s_event_ms; /* ultimo campione sopra soglia (refrattario) */
+static uint32_t s_first_ms; /* primo colpo della sequenza corrente */
 static bool s_double_sent;
+static bool s_seq_open;
 
 static uint32_t now_ms(void)
 {
@@ -108,6 +108,11 @@ static void knock_task(void *arg)
 #endif
 
         if (thr_mg == 0) { /* gesti spenti: solo sorveglianza, niente eventi */
+            /* il fondo deve continuare a seguire anche a gesti spenti: fermato
+             * qui, al primo riarmo la soglia veniva confrontata con un valore
+             * vecchio (sveglia spostata nel frattempo) e i colpi non arrivavano
+             * piu' o arrivavano tutti insieme. */
+            s_base += (mag - s_base) / (float)BASE_TAU;
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
         }
@@ -115,11 +120,14 @@ static void knock_task(void *arg)
             s_event_ms = now;
             s_last_dev = dev;
 
-            const uint32_t since_last = (s_last_any_ms == 0) ? UINT32_MAX : (now - s_last_any_ms);
-            s_last_any_ms = now;
-
-            if (since_last >= ISOLATION_MS) {
+            /* La finestra si misura dal PRIMO colpo, non dall'ultimo: con
+             * l'intervallo misurato sull'ultimo, battendo di seguito (< 700 ms
+             * fra un colpo e l'altro) la sequenza non si chiudeva mai e dal
+             * terzo colpo in poi gli eventi venivano scartati in silenzio.
+             * Sintomo sul campo: "batto e non succede nulla". */
+            if (!s_seq_open || (now - s_first_ms) > KNOCK_SEQ_MS) {
                 /* primo colpo della sequenza: si accende SUBITO (niente attesa) */
+                s_seq_open = true;
                 s_first_ms = now;
                 s_double_sent = false;
                 ESP_LOGI(TAG, "colpo: deviazione %.3f g (fondo %.3f g, soglia %.3f g)", (double)dev,
@@ -131,8 +139,12 @@ static void knock_task(void *arg)
                          (unsigned)(now - s_first_ms));
                 if (s_cb) s_cb(2);
             }
-        } else if (dev < thr) {
-            /* baseline lenta: non viene trascinata da un colpo */
+        } else if ((now - s_event_ms) >= REFRACTORY_MS) {
+            /* baseline lenta: non viene trascinata dalla coda di un colpo, ma
+             * segue un cambio statico (sveglia inclinata o spostata). Prima si
+             * fermava quando la deviazione restava sopra soglia: il fondo
+             * restava congelato sul valore sbagliato e ogni campione contava
+             * come colpo. */
             s_base += (mag - s_base) / (float)BASE_TAU;
         }
 

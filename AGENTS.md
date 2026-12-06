@@ -163,6 +163,13 @@ enclosure/            STL generati + README con misure e assemblaggio
     forzate, dopo 4 su 4 pulite.
 11. **Meteo/TLS**: la richiesta va fatta **dopo** la sync NTP (TLS valida i
     certificati rispetto all'orologio) e con `addr_type = IPADDR_TYPE_V4`.
+15. **Gesti da colpo scartati in silenzio**: la finestra della sequenza era misurata
+    dall'**ultimo** colpo, quindi battendo di seguito (< 700 ms) la sequenza non si
+    chiudeva mai e dal terzo colpo in poi nessun evento usciva (log: picchi 0,023-0,077 g
+    sopra soglia, zero righe `colpo:`). Ora si misura dal **primo** colpo (`KNOCK_SEQ_MS`).
+    Inoltre lo slider MIN…MAX con 24 px di padding interno: senza, la tacca massima cadeva
+    a 12 px dal bordo e il dito si fermava a 9/10 (LVGL converte il tocco sull'intera
+    larghezza dell'oggetto).
 12. **`CONFIG_RV_TOUCH_DEBUG`** (sonda che legge il touch dal driver) consuma le
     letture I2C e **ruba i tocchi a LVGL**: attivarla solo per diagnosi.
 
@@ -186,8 +193,9 @@ Wi-Fi/NTP, watchdog touch, heartbeat diagnostico ogni 60 s.
 
 Pendenze note:
 
-- **gesti da colpo disattivati** (soglia 0): con la board appesa al cavo non c'è
-  accoppiamento meccanico. Da riattivare con l'enclosure montata (Kconfig/settings).
+- **gesti da colpo**: attivi con soglia 0,010-0,030 g, ma con la board appesa al cavo
+  l'accoppiamento meccanico è scarso e i tap leggeri arrivano a 0,004-0,007 g. La
+  regolazione è ora uno slider 0-0,200 g nella schermata "Schermo".
 - **BH1750** non installato: per la luminosità automatica serve il modulo su J5.
 - **LD2410C** non implementato (stub, richiede spostare la console su USB-JTAG).
 - **Enclosure**: manca il **diametro reale dello speaker** per chiudere la camera;
@@ -202,7 +210,9 @@ Pendenze note:
 1. Stampare `enclosure/enclosure_fit_plate.stl` e verificare finestra/fori; poi
    correggere i 2 parametri mancanti e stampare i pezzi definitivi.
 2. Soak test 24-48 h: heartbeat (`hb ... heapT/heapI`), sveglie, blackout, cambio ora.
-3. Riattivare i gesti da colpo con l'enclosure e tarare la soglia in g.
+3. Tarare i colpi con l'enclosure stampata (lo slider "Sensibilità colpi" in Schermo); il
+   gesto *2 colpi = fisso* resta inutilizzabile perché la coda del primo colpo consuma il
+   doppio: alzare `REFRACTORY_MS` a ~350 se serve.
 4. BH1750: attivare `CONFIG_RV_ENABLE_BH1750` e verificare la rampa automatica.
 5. Rifiniture UI: schermata sveglia attiva (era "non bellissima"), eventuale
    indicatore di volume/snooze in modifica.

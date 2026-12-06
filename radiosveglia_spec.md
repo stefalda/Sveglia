@@ -176,14 +176,22 @@ L'audio deve essere implementato solo dopo aver verificato il percorso hardware.
   (il sensore gira a 500 Hz; a 250 Hz il polling I²C disturbava l'init del touch).
 - Un colpo = un evento, con refrattario 200 ms (la coda di risonanza dura ~150 ms e senza
   refrattario un colpo solo veniva contato come due). Due colpi entro 650 ms = doppio.
-- Soglia in **milli-g** (`knock_thr_mg`, passo minimo 0,001 g), tarabile dalla schermata
-  "Schermo" con −/+, più il pulsante "usa picco" (metà del picco misurato) e una lettura
-  del picco degli ultimi 20 s per tarare a vista.
+  La finestra della sequenza si misura dal **primo** colpo: misurandola dall'ultimo, una
+  raffica di colpi ravvicinati non ne apriva mai una nuova e dal terzo in poi gli eventi
+  venivano scartati in silenzio (sintomo: "batto e non succede niente").
+- Soglia in **milli-g** (`knock_thr_mg`), regolata da uno **slider MIN…MAX** nella schermata
+  "Schermo": 11 tacche, nessun numero in chiaro, MAX = 0,004 g (la più sensibile) e
+  MIN = 0,200 g (in pratica spento). Sotto lo slider una **barra di livello** (picco degli
+  ultimi 3 s) che diventa verde quando supera la soglia: serve a tarare a vista. Lo slider
+  ha 24 px di padding interno perché, senza, l'ultima tacca cadeva a 12 px dal bordo dello
+  schermo e il dito non ci arrivava (misurato: si fermava a 9/10).
 - Misure con enclosure di cartone: rumore di fondo 0,001–0,003 g; tap leggeri sul tavolo
-  0,004–0,007 g; colpi sul coperchio 0,011–0,05 g. Default 0,010 g.
+  0,004–0,007 g; colpi sul coperchio 0,011–0,05 g. Default 0,004 g (= MAX).
   Con l'enclosure stampata l'accoppiamento rigido alza questi valori: la taratura va rifatta.
 - Il task di sorveglianza gira sempre: a soglia 0 campiona a 10 Hz (baseline + picco per la
-  taratura) senza generare eventi.
+  taratura) senza generare eventi. La baseline segue sempre il fondo (anche a gesti spenti
+  e anche quando la deviazione resta sopra soglia), altrimenti dopo uno spostamento della
+  sveglia il fondo restava congelato e ogni campione contava come colpo.
 
 ### 3.5 Sensori ambientali
 
@@ -605,8 +613,8 @@ Il repository Waveshare riporta esempi verificati con ESP-IDF 5.5.5 e 6.1; per r
    acceso di sorpresa (era il difetto segnalato).
 6. **Sveglia di conferma con meteo e snooze** (integrazione dei due percorsi) e prova del
    cambio ora legale (marzo/ottobre) con test host.
-7. **Pulizia**: campo `knock_thr_cg` deprecato (resta in NVS, non usato), variabile
-   `s_knock_thr_dirty` orfana, simbolo `RV_SYMBOL_WX` non più usato.
+7. **Pulizia**: campo `knock_thr_cg` deprecato (resta in NVS, letto solo per convertire
+   i blob vecchi in milli-g).
 8. **Opzionali non iniziati**: lux BH1750 (serve il modulo su J5), radar di presenza
    LD2410C (richiede lo spostamento della console su USB-Serial/JTAG), radio Internet (V1.2),
    Bluetooth (V1.3), configurazione remota (V2.0).

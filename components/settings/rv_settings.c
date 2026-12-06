@@ -233,9 +233,9 @@ static void settings_defaults(rv_settings_t *s)
     /* 0 = gesti da colpo disattivati: con la board appesa al cavo non c'e'
      * accoppiamento meccanico. Si attiva quando l'enclosure e' montata. */
     s->knock_thr_cg = 0;
-    /* 10 milli-g = 0,010 g: valore di partenza ragionevole con l'enclosure
-     * montata; sopra i tap sul mobile non arrivano, sotto arriva il rumore. */
-    s->knock_thr_mg = 10;
+    /* 4 milli-g = 0,004 g: massima sensibilità dello slider, appena sopra il
+     * rumore di fondo (0,001-0,003 g) e sotto i tap sul mobile (0,004-0,007 g). */
+    s->knock_thr_mg = 4;
     s->auto_off_night = true;
     s->ring_timeout_s = RV_DEFAULT_RING_TIMEOUT_S;
     s->retry_delay_s = RV_DEFAULT_RETRY_DELAY_S;
@@ -632,6 +632,7 @@ static size_t settings_encode(const rv_settings_t *s, uint8_t *buf, size_t cap)
 static void settings_decode(rv_settings_t *s, const uint8_t *buf, size_t len)
 {
     size_t pos = 2; /* salta magic e versione */
+    bool have_knock_mg = false;
     while (pos + 2 <= len) {
         const uint8_t id = buf[pos++];
         const uint8_t sz = buf[pos++];
@@ -696,7 +697,10 @@ static void settings_decode(rv_settings_t *s, const uint8_t *buf, size_t len)
             if (sz == sizeof(s->knock_thr_cg)) memcpy(&s->knock_thr_cg, d, sz);
             break;
         case F_KNOCK_MG:
-            if (sz == sizeof(s->knock_thr_mg)) memcpy(&s->knock_thr_mg, d, sz);
+            if (sz == sizeof(s->knock_thr_mg)) {
+                memcpy(&s->knock_thr_mg, d, sz);
+                have_knock_mg = true;
+            }
             break;
         case F_AUTO_OFF:
             if (sz == 1) s->auto_off_night = d[0] != 0;
@@ -730,6 +734,10 @@ static void settings_decode(rv_settings_t *s, const uint8_t *buf, size_t len)
         }
         pos += sz;
     }
+    /* Blob scritti prima del passaggio ai milli-g: la soglia tarata stava in
+     * F_KNOCK (centesimi). Senza questa conversione tornava il default di 10 mg
+     * (12x piu' sensibile) e i colpi partivano da soli. */
+    if (!have_knock_mg && s->knock_thr_cg) s->knock_thr_mg = (uint16_t)(s->knock_thr_cg * 10);
 }
 
 static esp_err_t settings_load_from_nvs(rv_settings_t *out)

@@ -66,7 +66,7 @@ static lv_obj_t *s_scr_alarm_cfg;
 static lv_obj_t *s_scr_home, *s_scr_alarms, *s_scr_edit, *s_scr_night, *s_scr_settings, *s_scr_wifi, *s_scr_sensors,
     *s_scr_audio, *s_scr_display, *s_scr_ring;
 static lv_obj_t *s_sw_flip, *s_lbl_flip_state;
-static lv_obj_t *s_lbl_knock_thr, *s_lbl_knock_peak;
+static lv_obj_t *s_sl_knock, *s_bar_knock;
 static void update_display_screen(void);
 
 /* home */
@@ -1081,6 +1081,7 @@ static float display_temp(const rv_sensors_t *s);
 static void update_sensors_screen(void);
 static void update_info_screen(void);
 static void flip_refresh(void);
+static int mg_to_sens(uint16_t mg);
 
 /** Slider giorno/notte: aggiorna la RAM subito, persiste al rilascio e applica
  *  la luminosità solo se è quello il modo attivo in questo momento. */
@@ -1182,6 +1183,8 @@ static void on_settings_display(lv_event_t *e)
 {
     (void)e;
     flip_refresh();
+    /* lo slider non e' letto da nessun altro: si riallinea alle impostazioni */
+    lv_slider_set_value(s_sl_knock, mg_to_sens(rv_settings_ptr()->knock_thr_mg), LV_ANIM_OFF);
     load_screen(s_scr_display);
 }
 
@@ -1830,78 +1833,40 @@ static void build_sensors(void)
 
 /* ---------------------------------------------------------------- schermo */
 
-/* Sensibilità colpi in milli-g (0 = gesti spenti). Misure sul campo con
- * l'enclosure di cartone: rumore di fondo 0,001-0,003 g; tap leggeri sul tavolo
- * 0,004-0,007 g; colpi sul coperchio 0,011-0,05 g. Con l'enclosure stampata
- * l'accoppiamento migliora e questi valori saliranno. */
-/* milli-g: 0 = spento, 3 = 0,003 g ... 1000 = 1,000 g */
-static const uint16_t s_knock_steps[] = {0, 3, 4, 5, 6, 8, 10, 12, 15, 20, 30, 50, 80, 120, 200, 500, 1000};
-#define KNOCK_STEPS ((int)(sizeof(s_knock_steps) / sizeof(s_knock_steps[0])))
+/* Sensibilità colpi: niente numeri, 11 tacche da MIN a MAX. Misure sul campo
+ * con l'enclosure di cartone: rumore di fondo 0,001-0,003 g; tap leggeri sul
+ * tavolo 0,004-0,007 g; colpi sul coperchio 0,011-0,05 g. MAX = 0,004 g, appena
+ * sopra il rumore e sotto i tap; MIN = 0,200 g (in pratica nessun colpo). */
+#define SENS_MAX 10
+static const uint16_t s_sens_mg[SENS_MAX + 1] = {200, 150, 120, 90, 65, 45, 30, 20, 13, 8, 4};
 
-static int knock_step_index(uint16_t cg)
-{
+static int mg_to_sens(uint16_t mg){
     int best = 0;
-    for (int i = 1; i < KNOCK_STEPS; i++) {
-        if (abs((int)s_knock_steps[i] - (int)cg) < abs((int)s_knock_steps[best] - (int)cg)) best = i;
+    for (int i = 1; i <= SENS_MAX; i++) {
+        if (abs((int)s_sens_mg[i] - (int)mg) < abs((int)s_sens_mg[best] - (int)mg)) best = i;
     }
     return best;
 }
 
-static void knock_thr_refresh(void)
+/** Slider: salva la soglia in NVS al rilascio (la tacchetta è la sensibilità). */
+static void on_knock_thr_changed(lv_event_t *e)
 {
-    if (!s_lbl_knock_thr) return;
-    const uint16_t mg = rv_settings_ptr()->knock_thr_mg;
-    char buf[24];
-    if (mg == 0) snprintf(buf, sizeof(buf), "%s", rv_str.knock_off);
-    else snprintf(buf, sizeof(buf), "%.3f g", (double)mg / 1000.0);
-    lv_label_set_text(s_lbl_knock_thr, buf);
-}
+    if (lv_event_get_code(e) != LV_EVENT_RELEASED) return;
 
-static void on_knock_thr_step(lv_event_t *e)
-{
-    const int dir = (int)(intptr_t)lv_event_get_user_data(e);
-    int idx = knock_step_index(rv_settings_ptr()->knock_thr_mg) + dir;
-    if (idx < 0) idx = 0;
-    if (idx >= KNOCK_STEPS) idx = KNOCK_STEPS - 1;
-
+    const int sens = (int)lv_slider_get_value(lv_event_get_target_obj(e));
     rv_settings_t st;
     rv_settings_get(&st);
-    st.knock_thr_mg = s_knock_steps[idx];
+    st.knock_thr_mg = s_sens_mg[sens];
     (void)rv_settings_save(&st);
-    knock_thr_refresh();
-    ESP_LOGI(TAG, "soglia colpi: %.3f g", (double)s_knock_steps[idx] / 1000.0);
+    ESP_LOGI(TAG, "sensibilità colpi %d/%d (soglia %d mg)", sens, SENS_MAX, (int)s_sens_mg[sens]);
 }
 
 static float s_knock_seen_peak;   /* picco massimo visto di recente */
 static uint32_t s_knock_seen_ms;
-
-/** Imposta la soglia a metà del picco appena battuto (un tocco invece di dieci). */
-static void on_knock_use_peak(lv_event_t *e)
-{
-    (void)e;
-    if (s_knock_seen_peak <= 0.0f) {
-        ESP_LOGW(TAG, "usa picco: nessun picco misurato (batti prima sul mobile)");
-        return;
-    }
-    /* Metà del picco in milli-g: un tap da 0,010 g dà 0,005 g. */
-    uint16_t mg = (uint16_t)(s_knock_seen_peak * 500.0f + 0.5f);
-    if (mg < 3) mg = 3;
-    int idx = knock_step_index(mg);
-    if (s_knock_steps[idx] == 0) idx = 1; /* mai 0 qui: "usa picco" deve attivare */
-    rv_settings_t st;
-    rv_settings_get(&st);
-    st.knock_thr_mg = s_knock_steps[idx];
-    (void)rv_settings_save(&st);
-    knock_thr_refresh();
-    ESP_LOGI(TAG, "soglia colpi da picco %.3f g: %.3f g", (double)s_knock_seen_peak,
-             (double)s_knock_steps[idx] / 1000.0);
-}
-
 static void update_display_screen(void)
 {
-    /* Il picco da mostrare è il MASSIMO recente (20 s), non quello dell'ultimo
-     * secondo: altrimenti un tap forte (verde) veniva sovrascritto dopo un
-     * secondo dal rumore di fondo e sembrava "sparire". */
+    /* Livello: massimo degli ultimi 3 s (a 0,5 Hz di refresh) così un colpo
+     * resta visibile per un paio di letture, poi la barra torna a zero. */
     const float inst = rv_knock_peak_take();
     const uint32_t now = lv_tick_get();
 
@@ -1909,18 +1874,21 @@ static void update_display_screen(void)
         s_knock_seen_peak = inst;
         s_knock_seen_ms = now;
     }
-    if (s_knock_seen_ms != 0 && (now - s_knock_seen_ms) > 20000) {
+    if (s_knock_seen_ms != 0 && (now - s_knock_seen_ms) > 3000) {
         s_knock_seen_peak = 0.0f;
         s_knock_seen_ms = 0;
     }
 
-    char buf[32];
-    if (s_knock_seen_peak > 0.0f) snprintf(buf, sizeof(buf), "picco %.3f g", (double)s_knock_seen_peak);
-    else snprintf(buf, sizeof(buf), "picco --");
-    lv_label_set_text(s_lbl_knock_peak, buf);
-
-    const bool over = (s_knock_seen_peak * 1000.0f) >= (float)rv_settings_ptr()->knock_thr_mg;
-    lv_obj_set_style_text_color(s_lbl_knock_peak, lv_color_hex(over ? COL_OK : COL_DIM), 0);
+    /* La barra è piena quando il livello raggiunge la soglia implicita dallo
+     * slider: se un colpo non la riempie, alzare la sensibilità. */
+    const uint16_t thr_mg = rv_settings_ptr()->knock_thr_mg;
+    int pct = 0;
+    if (thr_mg) {
+        pct = (int)(s_knock_seen_peak * 100000.0f / (float)thr_mg + 0.5f);
+        if (pct > 100) pct = 100;
+    }
+    lv_bar_set_value(s_bar_knock, pct, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(s_bar_knock, lv_color_hex(pct >= 100 ? COL_OK : COL_ACCENT), LV_PART_INDICATOR);
 }
 
 static void flip_refresh(void)
@@ -1959,7 +1927,7 @@ static void build_display(void)
     /* riga con switch grande e stato testuale, impossibile da non vedere */
     lv_obj_t *card = lv_obj_create(s_scr_display);
     lv_obj_set_size(card, 292, 68);
-    lv_obj_align(card, LV_ALIGN_TOP_MID, 0, 60);
+    lv_obj_align(card, LV_ALIGN_TOP_MID, 0, 38);
     lv_obj_set_style_bg_color(card, lv_color_hex(COL_PANEL), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(card, 12, 0);
@@ -1975,20 +1943,25 @@ static void build_display(void)
     if (rv_settings_ptr()->screen_flip) lv_obj_add_state(s_sw_flip, LV_STATE_CHECKED);
     lv_obj_add_event_cb(s_sw_flip, on_flip_changed, LV_EVENT_VALUE_CHANGED, NULL);
 
-    make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 140, rv_str.flip_hint);
+    /* Sensibilità colpi: slider MIN..MAX senza numeri (11 tacche), sotto una
+     * barra che si riempie col colpo appena dato e diventa verde alla soglia. */
+    make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 116, rv_str.knock_sens);
+    s_sl_knock = make_slider(s_scr_display, 0, SENS_MAX, mg_to_sens(rv_settings_ptr()->knock_thr_mg), 288,
+                             LV_ALIGN_TOP_LEFT, 16, 144);
+    /* Padding interno: la conversione tocco->valore usa la larghezza piena, senza
+     * padding l'ultima tacca cade a 12 px dal bordo e il dito si ferma a 9/10
+     * (misurato sul campo). Con 24 px per lato MAX si prende comodamente. */
+    lv_obj_set_style_pad_hor(s_sl_knock, 24, 0);
+    lv_obj_add_event_cb(s_sl_knock, on_knock_thr_changed, LV_EVENT_RELEASED, NULL);
+    make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 40, 162, "MIN");
+    make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_RIGHT, -40, 162, "MAX");
 
-    make_label(s_scr_display, &rv_font_14, COL_TEXT, LV_ALIGN_TOP_LEFT, 16, 156, rv_str.knock_sens);
-    s_lbl_knock_peak = make_label(s_scr_display, &rv_font_16, COL_DIM, LV_ALIGN_TOP_RIGHT, -14, 154, "picco --");
-    lv_obj_t *minus = make_button(s_scr_display, "-", 34, 32, COL_PANEL_HI, on_knock_thr_step, (void *)(intptr_t)-1);
-    lv_obj_align(minus, LV_ALIGN_TOP_LEFT, 16, 176);
-    s_lbl_knock_thr = make_label(s_scr_display, &rv_font_16, COL_TEXT, LV_ALIGN_TOP_LEFT, 56, 182, "-");
-    lv_obj_t *plus = make_button(s_scr_display, "+", 34, 32, COL_PANEL_HI, on_knock_thr_step, (void *)(intptr_t)+1);
-    lv_obj_align(plus, LV_ALIGN_TOP_LEFT, 122, 176);
-    lv_obj_t *use = make_button(s_scr_display, rv_str.knock_use, 68, 32, COL_ACCENT, on_knock_use_peak, NULL);
-    lv_obj_align(use, LV_ALIGN_TOP_LEFT, 164, 176);
-    make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 214, rv_str.knock_hint);
+    s_bar_knock = lv_bar_create(s_scr_display);
+    lv_obj_set_size(s_bar_knock, 288, 10);
+    lv_obj_align(s_bar_knock, LV_ALIGN_TOP_LEFT, 16, 190);
+    lv_bar_set_range(s_bar_knock, 0, 100);
+    make_label(s_scr_display, &rv_font_14, COL_DIM, LV_ALIGN_TOP_LEFT, 16, 212, rv_str.knock_hint);
     flip_refresh();
-    knock_thr_refresh();
 }
 
 /* ---------------------------------------------------------------- test audio */
